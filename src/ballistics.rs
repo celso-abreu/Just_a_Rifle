@@ -4,7 +4,10 @@
 
 use std::sync::Mutex;
 
-use crate::constants::{SHIELD_MIN_RIFLE_WEAR, SHIELD_RIFLE_KNOCKBACK};
+use crate::constants::{
+    MINECART_SHOT_PUSH, RICOCHET_MAX_COS_NORMAL, RICOCHET_MIN_SPEED_BPT, RICOCHET_SPEED_RETENTION,
+    SHIELD_MIN_RIFLE_WEAR, SHIELD_RIFLE_KNOCKBACK,
+};
 
 /// Precision cranial impact multiplier (`14.0 * 1.5 = 21.0` HP = `10.5` hearts).
 pub(crate) const HEADSHOT_MULTIPLIER: f32 = 1.5;
