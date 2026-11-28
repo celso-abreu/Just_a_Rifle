@@ -4,7 +4,7 @@ Just one finely crafted lever-action rifle for [Horizon](https://github.com/hori
 
 **[⬇ Official Download Page (GitHub Pages)](https://celso-abreu.github.io/Just_a_Rifle/)** · **[Latest Release (`.hmod`)](https://github.com/celso-abreu/Just_a_Rifle/releases/latest)**
 
-**v0.11.0 — articulated multi-part Winchester 1873 (`body`, `lever`, `hammer`, `trigger`, `gate`, `cartridge`, + 3D LOD meshes), `.44-40` terminal ballistics (`14` base / `21` `1.5×` sub-tick ray-AABB headshots, smooth `> 40 m` falloff, foliage perforation, shield impact & TNT detonation), 3D spatial acoustic system (`23` `48 kHz` CC0 `.ogg` assets: supersonic cracks, Doppler whizzes, cave/valley echoes, indoor blast concussion & multiplayer 3D foley), barrel heat & water quenching, dual-zone candle wick vs. wax-burst physics, Sculk/Warden vibrations, Illager ammo drops, 14 advancements + structure chest loot, 33-option Mod Config, and `en_us` / `pt_br` / `pt_pt` localization.**
+**v0.11.1 — articulated multi-part Winchester 1873 (`body`, `lever`, `hammer`, `trigger`, `gate`, `cartridge`, + 3D LOD meshes), `.44-40` terminal ballistics (`14` base / `21` `1.5×` sub-tick ray-AABB headshots, smooth `> 40 m` falloff, foliage perforation, shield impact & TNT detonation), 3D spatial acoustic system (`23` `48 kHz` CC0 `.ogg` assets: supersonic cracks, Doppler whizzes, cave/valley echoes, indoor blast concussion & multiplayer 3D foley), barrel heat & water quenching, dual-zone candle wick vs. wax-burst physics, Sculk/Warden vibrations, Illager ammo drops, 14 advancements + structure chest loot, 33-option Mod Config, and `en_us` / `pt_br` / `pt_pt` localization.**
 
 ## How it plays
 
@@ -45,17 +45,22 @@ This is a **wasm** mod: install the packaged `.hmod`, no build needed.
 
 Note: the launcher's *Add a native mod from GitHub* dialog is for **native** mods only; it refuses wasm packages (`not a native package`). Every push to `main` automatically verifies, publishes the latest release `.hmod`, and updates GitHub Pages via `.github/workflows/pages.yml` (tagged releases also run `.github/workflows/release.yml`).
 
-## CI
+## CI & Semantic Versioning (`MAJOR.MINOR.PATCH`)
 
 Every push verifies manifests, `icon.png`, `48 kHz` Mono/Stereo `.ogg` audio & `SOUND-CREDITS.md` parity, LOD meshes, advancements, settings, and localization (`python3 tools/verify_assets.py`), builds and checks the mod (`cargo horizon-mod build --wasm` + `cargo horizon-mod check`), and runs the crate's unit test suite (`cargo test --lib`) on GitHub Actions (`.github/workflows/build-mod.yml`), reusing cached tool, SDK, toolchain, and Cargo layers between runs. The checked `just_a_rifle.hmod` is downloadable from the run's artifacts.
+
+On every push/merge to `main`, `.github/workflows/pages.yml` runs `tools/semver_release.py` before compiling `mod.wasm` so `Cargo.toml`, `horizon-mod.toml`, `CHANGELOG.md`, `README.md`, GitHub Releases, and GitHub Pages stay automatically versioned under **Semantic Versioning 2.0 + Conventional Commits**:
+- **1st digit — `MAJOR` (`X.0.0`, advanced / breaking / milestone):** `<type>!:` (e.g. `feat!:`), `BREAKING CHANGE:`, or `[major]`.
+- **2nd digit — `MINOR` (`X.Y.0`, medium / new feature):** `feat:` / `feat(scope):` touching mod files, or `[minor]`.
+- **3rd digit — `PATCH` (`X.Y.Z`, basic / fix & polish):** `fix:`, `perf:`, `refactor:`, `[patch]`, or any other mod code/asset change (`src/`, `assets/`, `data/`). Website/docs-only commits keep the current `.hmod` version unchanged.
 
 ## Layout
 
 ```text
-horizon-mod.toml            # manifest: id = "just_a_rifle", version 0.11.0, homepage/issues/credits
+horizon-mod.toml            # manifest: id = "just_a_rifle", version 0.11.1, homepage/issues/credits
 icon.png                    # 256x256 western brass package icon rendered from the 3D rifle & .44-40 art
 Cargo.toml                  # wasm code crate + pinned Horizon SDK (f1bb66f)
-CHANGELOG.md                # version history (v0.5.0 -> v0.11.0)
+CHANGELOG.md                # version history (v0.5.0 -> v0.11.1)
 NEXT.md                     # v1.0.0 milestone roadmap (gunsmithing & brass reloading loop)
 SOUND-CREDITS.md            # CC0 / Public Domain attribution for all 23 48 kHz .ogg audio files
 src/
@@ -89,6 +94,7 @@ models/winchester_1873.bbmodel  # Blockbench source of the rifle's 3D model
 docs/                       # Minimalist GitHub Pages download screen (PT-BR / EN & live release sync)
 tools/
   verify_assets.py          # zero-dependency manifest, JSON, 48 kHz Vorbis, credits, lang & PNG verifier
+  semver_release.py         # SemVer (MAJOR.MINOR.PATCH) + Conventional Commits analyzer & manifest sync
   build_pages.py            # syncs docs/build-info.json & bundles .hmod + SHA-256 into GitHub Pages
   make_textures.py          # deterministic pure-Python generator for item, decal & icon.png art
   bbmodel_convert.py        # converts the .bbmodel into item/special JSONs and rifle_texture.png
