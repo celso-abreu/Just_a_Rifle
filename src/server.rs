@@ -14,7 +14,7 @@ use mod_api::{
     XpRepairRatioEvent,
 };
 
-use crate::ballistics::compute_voxel_ray_exit;
+use crate::ballistics::{compute_grazing_ricochet, compute_voxel_ray_exit};
 use crate::constants::*;
 use crate::exploration::{distance_3d, grant_mod_criterion, record_bullet_shot};
 use crate::skin::{default_skin_for_uuid, parse_mojang_skin_property};
@@ -30,6 +30,14 @@ static LEVER_READY: Mutex<BTreeMap<u128, u64>> = Mutex::new(BTreeMap::new());
 static RELOAD_SESSIONS: Mutex<BTreeMap<u128, ReloadSession>> = Mutex::new(BTreeMap::new());
 static ACTIVE_BULLETS: Mutex<Vec<ActiveBullet>> = Mutex::new(Vec::new());
 static BARREL_HEAT: Mutex<BTreeMap<u128, BarrelHeatState>> = Mutex::new(BTreeMap::new());
+static PENDING_BUTTON_RELEASES: Mutex<Vec<PendingButtonRelease>> = Mutex::new(Vec::new());
+
+#[derive(Clone)]
+struct PendingButtonRelease {
+    dimension: String,
+    pos: [i32; 3],
+    release_tick: u64,
+}
 
 #[derive(Clone, Copy)]
 struct BarrelHeatState {
@@ -45,6 +53,58 @@ pub(crate) fn reset_server_state() {
     RELOAD_SESSIONS.lock().unwrap().clear();
     ACTIVE_BULLETS.lock().unwrap().clear();
     BARREL_HEAT.lock().unwrap().clear();
+    PENDING_BUTTON_RELEASES.lock().unwrap().clear();
+}
+
+pub(crate) fn schedule_stone_button_release(dimension: &str, pos: [i32; 3], release_tick: u64) {
+    let mut guard = PENDING_BUTTON_RELEASES.lock().unwrap();
+    if let Some(existing) = guard
+        .iter_mut()
+        .find(|b| b.pos == pos && b.dimension == dimension)
+    {
+        existing.release_tick = release_tick;
+        return;
+    }
+    if guard.len() >= 128 {
+        guard.remove(0);
+    }
+    guard.push(PendingButtonRelease {
+        dimension: dimension.to_string(),
+        pos,
+        release_tick,
+    });
+}
+
+pub(crate) fn tick_stone_button_releases(host: &mut dyn ServerHost, now: u64) {
+    let entries = {
+        let mut guard = PENDING_BUTTON_RELEASES.lock().unwrap();
+        if guard.is_empty() {
+            return;
+        }
+        core::mem::take(&mut *guard)
+    };
+    let mut kept = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let Some(level) = host.level(&entry.dimension) else {
+            continue;
+        };
+        if !level.in_place(host) {
+            if now.saturating_sub(entry.release_tick) <= 200 {
+                kept.push(entry);
+            }
+            continue;
+        }
+        if now >= entry.release_tick {
+            let _ = level.block_tick(host, entry.pos);
+        } else {
+            kept.push(entry);
+        }
+    }
+    if !kept.is_empty() {
+        let mut guard = PENDING_BUTTON_RELEASES.lock().unwrap();
+        kept.append(&mut *guard);
+        *guard = kept;
+    }
 }
 
 pub(crate) fn prune_stale_server_maps(now: u64) {
@@ -80,6 +140,7 @@ struct ActiveBullet {
     in_water: bool,
     terminated: bool,
     leaf_pierces: u8,
+    ricocheted: bool,
     whizzed_eids: [u32; 4],
     pending_splash: Option<[f64; 3]>,
     spawn_tick: u64,
@@ -1195,6 +1256,7 @@ fn register_spawned_bullet(
     origin: [f64; 3],
     muzzle_in_water: bool,
     leaf_pierces: u8,
+    ricocheted: bool,
     inherited_whizzed: [u32; 4],
     now: u64,
 ) {
@@ -1243,6 +1305,7 @@ fn register_spawned_bullet(
         in_water: starts_in_water,
         terminated: false,
         leaf_pierces,
+        ricocheted,
         whizzed_eids: inherited_whizzed,
         pending_splash,
         spawn_tick: now,
@@ -1250,48 +1313,59 @@ fn register_spawned_bullet(
     });
 }
 
-/// Perforates up to `MAX_LEAF_PERFORATIONS` (`2`) dry `#minecraft:leaves` blocks per shot by
-/// spawning a continuation `.44-40` projectile `2 mm` past the far voxel face with `72%` retained
-/// velocity, preserving original muzzle distance, headshot ray geometry, and flyby deduplication.
-pub(crate) fn try_perforate_foliage_on_impact(
+fn find_matching_active_bullet(
+    host: &dyn ServerHost,
+    owner_eid: u32,
+    hit_at: [f64; 3],
+    require_unricocheted: bool,
+    require_pierce_budget: bool,
+) -> Option<(usize, ActiveBullet)> {
+    let active = ACTIVE_BULLETS.lock().unwrap();
+    let mut best: Option<(usize, f64, ActiveBullet)> = None;
+    for (i, b) in active.iter().enumerate() {
+        if b.terminated
+            || b.shooter_eid != owner_eid
+            || b.in_water
+            || (require_unricocheted && b.ricocheted)
+            || (require_pierce_budget && b.leaf_pierces >= MAX_LEAF_PERFORATIONS)
+        {
+            continue;
+        }
+        let vel = b.entity.velocity(host).unwrap_or([0.0; 3]);
+        let end = [
+            b.prev_pos[0] + vel[0],
+            b.prev_pos[1] + vel[1],
+            b.prev_pos[2] + vel[2],
+        ];
+        let dx = end[0] - hit_at[0];
+        let dy = end[1] - hit_at[1];
+        let dz = end[2] - hit_at[2];
+        let d2 = dx * dx + dy * dy + dz * dz;
+        if d2 <= 900.0 && best.is_none_or(|(_, best_d2, _)| d2 < best_d2) {
+            best = Some((i, d2, *b));
+        }
+    }
+    best.map(|(i, _, b)| (i, b))
+}
+
+/// Perforates up to `MAX_LEAF_PERFORATIONS` (`2`) thin/light obstacles (`#minecraft:leaves`,
+/// `glass_pane`, `*_stained_glass_pane`, `cobweb`) per shot by spawning a continuation `.44-40`
+/// round `2 mm` past the far voxel face with `velocity_retention` speed, preserving muzzle
+/// distance, headshot ray geometry, and flyby deduplication.
+pub(crate) fn try_perforate_thin_block_on_impact(
     host: &mut dyn ServerHost,
     _level: LevelRef,
     owner_eid: u32,
     block: [i32; 3],
     hit_at: [f64; 3],
+    velocity_retention: f64,
 ) -> bool {
     if owner_eid == 0 {
         return false;
     }
     let now = SERVER_TICKS.load(Ordering::Relaxed);
-    let candidate = {
-        let active = ACTIVE_BULLETS.lock().unwrap();
-        let mut best: Option<(usize, f64, ActiveBullet)> = None;
-        for (i, b) in active.iter().enumerate() {
-            if b.shooter_eid != owner_eid
-                || b.in_water
-                || b.leaf_pierces >= MAX_LEAF_PERFORATIONS
-            {
-                continue;
-            }
-            let vel = b.entity.velocity(host).unwrap_or([0.0; 3]);
-            let end = [
-                b.prev_pos[0] + vel[0],
-                b.prev_pos[1] + vel[1],
-                b.prev_pos[2] + vel[2],
-            ];
-            let dx = end[0] - hit_at[0];
-            let dy = end[1] - hit_at[1];
-            let dz = end[2] - hit_at[2];
-            let d2 = dx * dx + dy * dy + dz * dz;
-            if d2 <= 900.0 && best.is_none_or(|(_, best_d2, _)| d2 < best_d2) {
-                best = Some((i, d2, *b));
-            }
-        }
-        best
-    };
-
-    let Some((idx, _, parent)) = candidate else {
+    let Some((idx, parent)) = find_matching_active_bullet(host, owner_eid, hit_at, false, true)
+    else {
         return false;
     };
 
@@ -1301,7 +1375,7 @@ pub(crate) fn try_perforate_foliage_on_impact(
         hit_at[2] - parent.prev_pos[2],
     ]);
     let speed = (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
-    let next_speed = speed * LEAF_VELOCITY_RETENTION;
+    let next_speed = speed * velocity_retention;
     if !next_speed.is_finite() || next_speed < MIN_LEAF_PERFORATION_SPEED || speed < 1e-4 {
         return false;
     }
@@ -1323,9 +1397,9 @@ pub(crate) fn try_perforate_foliage_on_impact(
     };
 
     let next_vel = [
-        vel[0] * LEAF_VELOCITY_RETENTION,
-        vel[1] * LEAF_VELOCITY_RETENTION,
-        vel[2] * LEAF_VELOCITY_RETENTION,
+        vel[0] * velocity_retention,
+        vel[1] * velocity_retention,
+        vel[2] * velocity_retention,
     ];
     let owner_living = LivingRef::new(owner_ent);
     let Some(child) =
@@ -1352,6 +1426,87 @@ pub(crate) fn try_perforate_foliage_on_impact(
         parent.origin,
         false,
         next_pierces,
+        parent.ricocheted,
+        parent.whizzed_eids,
+        now,
+    );
+    if parent.shooter_uuid != 0 {
+        record_bullet_shot(child_ent.id(), owner_eid, parent.shooter_uuid, parent.origin, now);
+    }
+    true
+}
+
+/// Reflects a dry `.44-40` round at most once (`!parent.ricocheted`) when grazing a hard `Metal`
+/// or `Stone` block face (`<= ~25°`), retaining `42%` velocity so nearby players naturally hear
+/// the subsonic Doppler `winchester_bullet_whiz` as the deformed lead slug skips away.
+pub(crate) fn try_ricochet_bullet_on_impact(
+    host: &mut dyn ServerHost,
+    owner_eid: u32,
+    hit_at: [f64; 3],
+    face_normal: [i32; 3],
+    jitter: f32,
+) -> bool {
+    if owner_eid == 0 {
+        return false;
+    }
+    let now = SERVER_TICKS.load(Ordering::Relaxed);
+    let Some((idx, parent)) = find_matching_active_bullet(host, owner_eid, hit_at, true, false)
+    else {
+        return false;
+    };
+
+    let vel = parent.entity.velocity(host).unwrap_or([
+        hit_at[0] - parent.prev_pos[0],
+        hit_at[1] - parent.prev_pos[1],
+        hit_at[2] - parent.prev_pos[2],
+    ]);
+    let Some(ric_vel) = compute_grazing_ricochet(vel, face_normal, jitter) else {
+        return false;
+    };
+    let Some(owner_ent) = host.entity(owner_eid) else {
+        return false;
+    };
+    let Ok(bullet_id) = Identifier::parse(BULLET) else {
+        return false;
+    };
+    let Some(item) = host.item_key(&bullet_id) else {
+        return false;
+    };
+    let Some(carried) = ItemStack::new(item, 1) else {
+        return false;
+    };
+
+    let bounce_pos = [
+        hit_at[0] + f64::from(face_normal[0]) * 0.03,
+        hit_at[1] + f64::from(face_normal[1]) * 0.03,
+        hit_at[2] + f64::from(face_normal[2]) * 0.03,
+    ];
+    let owner_living = LivingRef::new(owner_ent);
+    let Some(child) =
+        host.spawn_projectile_from_rotation(owner_living, &bullet_id, &carried, 0.0, 0.0, 0.0)
+    else {
+        return false;
+    };
+    let child_ent = child.entity();
+    let child_rot = parent.entity.rotation(host);
+    if !child_ent.teleport_to(host, bounce_pos, child_rot) || !child_ent.set_velocity(host, ric_vel)
+    {
+        let _ = child_ent.discard(host);
+        return false;
+    }
+
+    if let Some(slot) = ACTIVE_BULLETS.lock().unwrap().get_mut(idx) {
+        slot.terminated = true;
+    }
+    register_spawned_bullet(
+        host,
+        child_ent,
+        owner_eid,
+        parent.shooter_uuid,
+        parent.origin,
+        false,
+        parent.leaf_pierces,
+        true,
         parent.whizzed_eids,
         now,
     );
@@ -1749,6 +1904,7 @@ fn fire_rifle(
         shot_origin.unwrap_or([0.0; 3]),
         muzzle_in_water,
         0,
+        false,
         [0; 4],
         now,
     );

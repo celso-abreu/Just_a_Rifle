@@ -42,15 +42,16 @@ use mod_api::{
     ModelBakingCompletedEvent, ParticleKey, ParticleOptions, PayloadId,
     PlayLevelSoundAtPositionEvent, ProjectileImpactEvent, Registrar, RegistrationContext,
     RenderFramePreEvent, RenderHandEvent, RenderPlayerPostEvent, ServerHost, ServerTickEvent,
-    ServerTickPhase, SettingChangedEvent, StandaloneModelsEvent, SubmitCustomGeometryEvent,
-    ToClient, ToServer, VarInt,
+    ServerTickPhase, SettingChangedEvent, SoundSource, StandaloneModelsEvent,
+    SubmitCustomGeometryEvent, ToClient, ToServer, VarInt,
 };
 
 use crate::arms::{invalidate_skin_sprite_cache, PlayerArms};
 use crate::ballistics::{
-    compute_shield_knockback_impulse, compute_shield_rifle_wear, evaluate_ballistics,
-    is_ray_headshot_on_box, record_pending_impact, record_pending_shield_block,
-    take_pending_impact, take_pending_shield_block, tick_pending_impacts,
+    compute_cart_push_impulse, compute_shield_knockback_impulse, compute_shield_rifle_wear,
+    evaluate_ballistics, is_non_tnt_minecart, is_ray_headshot_on_box, record_pending_impact,
+    record_pending_shield_block, take_pending_impact, take_pending_shield_block,
+    tick_pending_impacts,
 };
 use crate::client_audio::{
     cancel_action_sound, clear_all_tracked_sounds, client_pitch_jitter, flush_pending_concussion,
@@ -77,7 +78,7 @@ use crate::server::{
     consume_bullet_water_splash_on_impact, emit_entity_ballistic_impact_sound,
     find_active_bullet_ray, flush_bullet_flyby_on_impact, on_rifle_input, prune_stale_server_maps,
     reset_server_state, rounds, tick_active_bullets, tick_barrel_heat, tick_reload_sessions,
-    EntityImpactKind, Winchester,
+    tick_stone_button_releases, EntityImpactKind, Winchester,
 };
 use crate::settings::{
     classify_incoming_level_sound, client_settings, mark_settings_dirty, mix_client_sound,
@@ -506,6 +507,61 @@ impl Hooks for Mod {
                         )
                     },
                 );
+
+                // Heavy iron minecarts (`minecart`, `chest_minecart`, `furnace_minecart`, `hopper_minecart`):
+                // `.44-40` lead clangs off the iron tub with sparks and shoves the cart along the rails
+                // rather than instantly popping it into an item drop on 1 shot.
+                if is_non_tnt_minecart(event.entity_kind)
+                    && let Some(cart_ent) = victim_ent
+                {
+                    if let Some(proj) = host.entity(event.projectile) {
+                        let _ = proj.discard(host);
+                    }
+                    if let Some(impulse) = compute_cart_push_impulse(ray_dir) {
+                        let _ = cart_ent.push(host, impulse);
+                    }
+                    level.play_sound(
+                        host,
+                        SND_IMPACT_ARMOR,
+                        event.at,
+                        SoundSource::Players,
+                        0.92,
+                        1.08,
+                    );
+                    level.play_sound(
+                        host,
+                        SND_RICOCHET_METAL_HEAVY,
+                        event.at,
+                        SoundSource::Blocks,
+                        0.68,
+                        1.55,
+                    );
+                    if let Some(crit) = CRIT_KEY.get().copied() {
+                        let crit_opts = ParticleOptions::simple(crit);
+                        level.send_particles(
+                            host,
+                            &crit_opts,
+                            None,
+                            event.at,
+                            [0.08, 0.08, 0.08],
+                            0.20,
+                            6,
+                        );
+                    }
+                    if let Some((shooter, _)) = shooter_dist
+                        && let Some(sync) = RIFLE_SYNC.get()
+                    {
+                        let _ = sync.send(
+                            host,
+                            shooter,
+                            &RifleSync {
+                                kind: VarInt(SYNC_HIT_CONFIRM),
+                                rounds: VarInt(0),
+                            },
+                        );
+                    }
+                    return Flow::Cancel;
+                }
 
                 let is_headshot = aabb.is_some_and(|bounds| {
                     is_ray_headshot_on_box(ray_origin, ray_dir, event.at, bounds, eye_h)
@@ -1127,6 +1183,7 @@ impl Hooks for Mod {
         tick_reload_sessions(host, now);
         tick_active_bullets(host, now);
         tick_barrel_heat(host, now);
+        tick_stone_button_releases(host, now);
         flush_pending_exploration_advancements(host);
     }
 

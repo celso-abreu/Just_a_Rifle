@@ -322,6 +322,223 @@ pub(crate) fn compute_voxel_ray_exit(
     ])
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ButtonShotOutcome {
+    None,
+    ShatterFragile,
+    PressStone,
+}
+
+fn horizontal_facing_vec(facing: &str) -> [f64; 3] {
+    match facing {
+        "north" => [0.0, 0.0, -1.0],
+        "south" => [0.0, 0.0, 1.0],
+        "west" => [-1.0, 0.0, 0.0],
+        "east" => [1.0, 0.0, 0.0],
+        _ => [0.0, 0.0, 1.0],
+    }
+}
+
+/// Returns the block offset (`[dx, dy, dz]`) of the supporting block to which a `face` / `facing`
+/// `LeverBlock` or `ButtonBlock` is attached, matching Horizon `redstone.rs::attached_update_neighbours`.
+pub(crate) fn attached_support_offset(face_prop: &str, facing_prop: &str) -> [i32; 3] {
+    match face_prop {
+        "floor" => [0, -1, 0],
+        "ceiling" => [0, 1, 0],
+        _ => match facing_prop {
+            "north" => [0, 0, 1],
+            "south" => [0, 0, -1],
+            "west" => [1, 0, 0],
+            "east" => [-1, 0, 0],
+            _ => [0, -1, 0],
+        },
+    }
+}
+
+/// Distance (`0..1`) from the hit point `local_hit` inside `[0..1]^3` to the supporting block face
+/// of a `face` / `facing` mounted switch (`<= 0.19` lies on the cobblestone/mounting base).
+fn switch_distance_from_support(face_prop: &str, facing_prop: &str, local_hit: [f64; 3]) -> f64 {
+    match face_prop {
+        "floor" => local_hit[1],
+        "ceiling" => 1.0 - local_hit[1],
+        _ => match facing_prop {
+            "north" => 1.0 - local_hit[2],
+            "south" => local_hit[2],
+            "west" => 1.0 - local_hit[0],
+            "east" => local_hit[0],
+            _ => local_hit[1],
+        },
+    }
+}
+
+/// Evaluates whether a `.44-40` bullet toggles a `minecraft:lever` based on **both** where the
+/// bullet strikes (`local_hit` must hit the protruding lever handle rather than the cobblestone
+/// base) and the 3D direction of the shot (`ray_dir` must push the handle toward its opposite
+/// position rather than into its mechanical stop or sideways into the hinge pin).
+pub(crate) fn evaluate_lever_shot(
+    face_prop: &str,
+    facing_prop: &str,
+    powered: bool,
+    local_hit: [f64; 3],
+    ray_dir: [f64; 3],
+) -> bool {
+    let len_sq = ray_dir[0] * ray_dir[0] + ray_dir[1] * ray_dir[1] + ray_dir[2] * ray_dir[2];
+    if !len_sq.is_finite() || len_sq < 1e-8 {
+        return false;
+    }
+    let inv = 1.0 / len_sq.sqrt();
+    let d = [ray_dir[0] * inv, ray_dir[1] * inv, ray_dir[2] * inv];
+
+    // 1. Hit-point check: hitting the 3-texel (`0.1875`) cobblestone base bracket never flips the handle.
+    if switch_distance_from_support(face_prop, facing_prop, local_hit) <= 0.19 {
+        return false;
+    }
+
+    match face_prop {
+        "wall" => {
+            // Wall levers point UP (+Y) when `powered=false` and DOWN (-Y) when `powered=true`.
+            if !powered {
+                local_hit[1] >= 0.40 && d[1] <= -0.05
+            } else {
+                local_hit[1] <= 0.60 && d[1] >= 0.05
+            }
+        }
+        "floor" | "ceiling" => {
+            // Floor & ceiling levers tilt toward `+facing` when `powered=false` and `-facing` when `powered=true`.
+            let f = horizontal_facing_vec(facing_prop);
+            let rel = [local_hit[0] - 0.5, 0.0, local_hit[2] - 0.5];
+            let hit_along_facing = rel[0] * f[0] + rel[2] * f[2];
+            let dir_along_facing = d[0] * f[0] + d[2] * f[2];
+            if !powered {
+                hit_along_facing >= -0.10 && -dir_along_facing >= 0.18
+            } else {
+                -hit_along_facing >= -0.10 && dir_along_facing >= 0.18
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Classifies a `.44-40` impact on any `*_button`:
+/// - Fragile wooden / bamboo / fungus buttons shatter under rifle impact (`ShatterFragile`).
+/// - Sturdy stone / polished-blackstone buttons depress (`PressStone`) only when unpowered and
+///   struck along their inward pressing axis toward the supporting block (`dot >= 0.25`).
+pub(crate) fn classify_button_shot(
+    block_id: &str,
+    in_wooden_buttons_tag: bool,
+    face_prop: &str,
+    facing_prop: &str,
+    powered: bool,
+    ray_dir: [f64; 3],
+) -> ButtonShotOutcome {
+    let id = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
+    if !id.ends_with("_button") && !in_wooden_buttons_tag {
+        return ButtonShotOutcome::None;
+    }
+
+    let is_sturdy_stone = id == "stone_button" || id == "polished_blackstone_button";
+    if !is_sturdy_stone || in_wooden_buttons_tag {
+        return ButtonShotOutcome::ShatterFragile;
+    }
+    if powered {
+        return ButtonShotOutcome::None;
+    }
+
+    let len_sq = ray_dir[0] * ray_dir[0] + ray_dir[1] * ray_dir[1] + ray_dir[2] * ray_dir[2];
+    if !len_sq.is_finite() || len_sq < 1e-8 {
+        return ButtonShotOutcome::None;
+    }
+    let inv = 1.0 / len_sq.sqrt();
+    let d = [ray_dir[0] * inv, ray_dir[1] * inv, ray_dir[2] * inv];
+    let sup = attached_support_offset(face_prop, facing_prop);
+    let push_into_support =
+        d[0] * f64::from(sup[0]) + d[1] * f64::from(sup[1]) + d[2] * f64::from(sup[2]);
+    if push_into_support >= 0.25 {
+        ButtonShotOutcome::PressStone
+    } else {
+        ButtonShotOutcome::None
+    }
+}
+
+/// Computes a single specular grazing ricochet velocity (`<= ~25°` incidence against a hard
+/// `Metal` or `Stone` surface), returning `None` on steep impacts (`cos_in > RICOCHET_MAX_COS_NORMAL`)
+/// or low-energy rounds (`speed < RICOCHET_MIN_SPEED_BPT`).
+pub(crate) fn compute_grazing_ricochet(
+    ray_dir: [f64; 3],
+    face_normal: [i32; 3],
+    jitter: f32,
+) -> Option<[f64; 3]> {
+    let speed_sq = ray_dir[0] * ray_dir[0] + ray_dir[1] * ray_dir[1] + ray_dir[2] * ray_dir[2];
+    if !speed_sq.is_finite() {
+        return None;
+    }
+    let speed = speed_sq.sqrt();
+    if speed < RICOCHET_MIN_SPEED_BPT {
+        return None;
+    }
+    let n_len_sq =
+        f64::from(face_normal[0] * face_normal[0] + face_normal[1] * face_normal[1] + face_normal[2] * face_normal[2]);
+    if n_len_sq < 0.5 {
+        return None;
+    }
+    let inv_n = 1.0 / n_len_sq.sqrt();
+    let n = [
+        f64::from(face_normal[0]) * inv_n,
+        f64::from(face_normal[1]) * inv_n,
+        f64::from(face_normal[2]) * inv_n,
+    ];
+    let d = [ray_dir[0] / speed, ray_dir[1] / speed, ray_dir[2] / speed];
+    let d_dot_n = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
+    let cos_incidence = -d_dot_n;
+    if cos_incidence <= 0.01 || cos_incidence > RICOCHET_MAX_COS_NORMAL {
+        return None;
+    }
+
+    // Specular reflection R = D - 2(D·N)N plus subtle roughness scatter & guaranteed surface clearance.
+    let mut rx = d[0] - 2.0 * d_dot_n * n[0];
+    let mut ry = d[1] - 2.0 * d_dot_n * n[1];
+    let mut rz = d[2] - 2.0 * d_dot_n * n[2];
+
+    let j = f64::from(jitter.clamp(-1.0, 1.0)) * 0.035;
+    let tang = [
+        d[1] * n[2] - d[2] * n[1],
+        d[2] * n[0] - d[0] * n[2],
+        d[0] * n[1] - d[1] * n[0],
+    ];
+    rx += tang[0] * j + n[0] * 0.05;
+    ry += tang[1] * j + n[1] * 0.05;
+    rz += tang[2] * j + n[2] * 0.05;
+
+    let r_len = (rx * rx + ry * ry + rz * rz).sqrt();
+    if r_len < 1e-6 {
+        return None;
+    }
+    let out_speed = speed * RICOCHET_SPEED_RETENTION;
+    Some([
+        rx / r_len * out_speed,
+        ry / r_len * out_speed,
+        rz / r_len * out_speed,
+    ])
+}
+
+pub(crate) fn is_non_tnt_minecart(entity_kind: &str) -> bool {
+    let id = entity_kind.strip_prefix("minecraft:").unwrap_or(entity_kind);
+    id != "tnt_minecart" && (id == "minecart" || id.ends_with("_minecart"))
+}
+
+pub(crate) fn compute_cart_push_impulse(ray_dir: [f64; 3]) -> Option<[f64; 3]> {
+    let horiz_sq = ray_dir[0] * ray_dir[0] + ray_dir[2] * ray_dir[2];
+    if !horiz_sq.is_finite() || horiz_sq < 1e-8 {
+        return None;
+    }
+    let inv = 1.0 / horiz_sq.sqrt();
+    Some([
+        ray_dir[0] * inv * MINECART_SHOT_PUSH,
+        0.04,
+        ray_dir[2] * inv * MINECART_SHOT_PUSH,
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,5 +655,163 @@ mod tests {
         let diag = compute_voxel_ray_exit([5, 70, 10], [5.85, 70.5, 10.0], [10.0, 0.0, 10.0])
             .expect("expected diagonal leaf exit");
         assert!(diag[0] > 6.0 && diag[2] > 10.15, "diag={diag:?}");
+    }
+
+    #[test]
+    fn lever_shot_respects_both_hit_point_and_shot_direction() {
+        // Wall lever facing South (`+Z`), attached to North wall (`z = 0..0.1875`), currently OFF (handle UP):
+        // 1. Downward shot hitting the raised handle (`z = 0.35, y = 0.68`) flips it ON!
+        assert!(evaluate_lever_shot(
+            "wall",
+            "south",
+            false,
+            [0.5, 0.68, 0.35],
+            [0.0, -3.0, -14.0],
+        ));
+        // 2. Upward shot on an already-UP (`powered=false`) wall lever pushes into the stop -> NO flip!
+        assert!(!evaluate_lever_shot(
+            "wall",
+            "south",
+            false,
+            [0.5, 0.68, 0.35],
+            [0.0, 3.0, -14.0],
+        ));
+        // 3. Hitting the cobblestone mounting bracket (`z = 0.12 <= 0.19`) -> NO flip!
+        assert!(!evaluate_lever_shot(
+            "wall",
+            "south",
+            false,
+            [0.5, 0.68, 0.12],
+            [0.0, -4.0, -14.0],
+        ));
+        // 4. Once ON (`powered=true`, handle DOWN), only an UPWARD shot on the lower handle kicks it OFF!
+        assert!(evaluate_lever_shot(
+            "wall",
+            "south",
+            true,
+            [0.5, 0.34, 0.35],
+            [0.0, 3.5, -14.0],
+        ));
+        assert!(!evaluate_lever_shot(
+            "wall",
+            "south",
+            true,
+            [0.5, 0.34, 0.35],
+            [0.0, -3.5, -14.0],
+        ));
+
+        // Floor lever facing North (`-Z`), OFF (leaning North):
+        // Shot from North toward South (`+Z`) hitting shaft (`y = 0.42`) flips ON;
+        // shot from South (`-Z`) or sideways (`+X`) or on cobblestone base (`y = 0.10`) does NOT!
+        assert!(evaluate_lever_shot(
+            "floor",
+            "north",
+            false,
+            [0.5, 0.42, 0.38],
+            [0.0, -1.0, 14.0],
+        ));
+        assert!(!evaluate_lever_shot(
+            "floor",
+            "north",
+            false,
+            [0.5, 0.42, 0.38],
+            [0.0, -1.0, -14.0],
+        ));
+        assert!(!evaluate_lever_shot(
+            "floor",
+            "north",
+            false,
+            [0.5, 0.42, 0.38],
+            [14.0, 0.0, 0.0],
+        ));
+        assert!(!evaluate_lever_shot(
+            "floor",
+            "north",
+            false,
+            [0.5, 0.10, 0.38],
+            [0.0, -1.0, 14.0],
+        ));
+    }
+
+    #[test]
+    fn fragile_buttons_shatter_while_stone_buttons_press_only_on_inward_push() {
+        assert_eq!(
+            classify_button_shot(
+                "minecraft:oak_button",
+                true,
+                "wall",
+                "south",
+                false,
+                [0.0, 0.0, -15.0]
+            ),
+            ButtonShotOutcome::ShatterFragile
+        );
+        assert_eq!(
+            classify_button_shot(
+                "minecraft:bamboo_button",
+                false,
+                "floor",
+                "north",
+                false,
+                [15.0, 0.0, 0.0]
+            ),
+            ButtonShotOutcome::ShatterFragile
+        );
+
+        // Stone button on North wall (`facing=south`, attached at `[0, 0, -1]`):
+        // Frontal `-Z` shot presses it; pure sideways `+X` graze or already-powered ignores!
+        assert_eq!(
+            classify_button_shot(
+                "minecraft:stone_button",
+                false,
+                "wall",
+                "south",
+                false,
+                [0.0, 0.0, -15.0]
+            ),
+            ButtonShotOutcome::PressStone
+        );
+        assert_eq!(
+            classify_button_shot(
+                "minecraft:stone_button",
+                false,
+                "wall",
+                "south",
+                false,
+                [15.0, 0.0, -1.0]
+            ),
+            ButtonShotOutcome::None
+        );
+        assert_eq!(
+            classify_button_shot(
+                "minecraft:polished_blackstone_button",
+                false,
+                "wall",
+                "south",
+                true,
+                [0.0, 0.0, -15.0]
+            ),
+            ButtonShotOutcome::None
+        );
+    }
+
+    #[test]
+    fn grazing_ricochet_reflects_shallow_shots_and_rejects_head_on_impacts() {
+        // Shallow ~12° floor graze (`[0, -3.1, 14.7]` hitting `+Y` top face `[0, 1, 0]`): bounces UP (`vy > 0`)!
+        let ric = compute_grazing_ricochet([0.0, -3.1, 14.7], [0, 1, 0], 0.0)
+            .expect("expected grazing ricochet");
+        assert!(ric[1] > 0.8 && ric[2] > 5.0, "ric={ric:?}");
+
+        // Direct head-on wall impact (`[0, 0, -15]` hitting `+Z` normal `[0, 0, 1]`): NO ricochet!
+        assert_eq!(
+            compute_grazing_ricochet([0.0, 0.0, -15.0], [0, 0, 1], 0.0),
+            None
+        );
+
+        assert!(is_non_tnt_minecart("minecraft:minecart"));
+        assert!(is_non_tnt_minecart("minecraft:chest_minecart"));
+        assert!(!is_non_tnt_minecart("minecraft:tnt_minecart"));
+        let push = compute_cart_push_impulse([15.0, -2.0, 0.0]).unwrap();
+        assert!((push[0] - MINECART_SHOT_PUSH).abs() < 1e-9);
     }
 }

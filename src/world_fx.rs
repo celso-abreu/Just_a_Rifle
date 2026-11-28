@@ -6,23 +6,27 @@ use std::sync::{Mutex, OnceLock};
 
 use mod_api::{
     BlockUpdateFlags, CameraType, ClientHost, Compound, GameEventContext, GameRuleValue, Host,
-    HostBlockStates, IPayloadContext, LevelRef, LightCoords, LightLayer, ModelInstance, Overlay,
-    ParticleOptions, ProjectileImpactEvent, ServerHost, SoundSource, Tag, VarInt,
-    WorldDrawContext,
+    HostBlockStates, IPayloadContext, LevelRef, LightCoords, LightLayer, ModelInstance,
+    NeighbourUpdate, Overlay, ParticleOptions, ProjectileImpactEvent, ServerHost, SoundSource, Tag,
+    VarInt, WorldDrawContext,
 };
 
+use crate::ballistics::{
+    attached_support_offset, classify_button_shot, evaluate_lever_shot, ButtonShotOutcome,
+};
 use crate::client_audio::play_local_positional_foley;
 use crate::constants::*;
 use crate::server::{
     consume_bullet_water_splash_on_impact, find_active_bullet_ray, flush_bullet_flyby_on_impact,
-    try_perforate_foliage_on_impact,
+    schedule_stone_button_release, try_perforate_thin_block_on_impact,
+    try_ricochet_bullet_on_impact,
 };
 use crate::{
     holding_rifle_recently, is_point_in_water, BulletImpactSync, BELL_BLOCK_KEY,
     BLOCK_PARTICLE_KEY, BUBBLE_KEY, BUBBLE_POP_KEY, BULLET_IMPACT_SYNC, CHORUS_FLOWER_BLOCK_KEY,
     CRIT_KEY, DECORATED_POT_BLOCK_KEY, FLAME_KEY, LAST_EJECTOR_VIEW_X, LAST_EJECTOR_VIEW_Y,
     LAST_EJECTOR_VIEW_Z, LAST_WORLD_FOV_BITS, POINTED_DRIPSTONE_BLOCK_KEY, POOF_KEY,
-    RIFLE_MODELS, SMOKE_KEY, TARGET_BLOCK_KEY, WHITE_SMOKE_KEY,
+    RIFLE_MODELS, SERVER_TICKS, SMOKE_KEY, TARGET_BLOCK_KEY, WHITE_SMOKE_KEY,
 };
 
 static WORLD_EFFECTS: OnceLock<Mutex<WorldEffectsState>> = OnceLock::new();
@@ -398,17 +402,72 @@ fn is_heavy_metal_surface(block_id: &str, hit_sound: &str) -> bool {
         )
 }
 
+fn is_glass_pane_block(block_id: &str) -> bool {
+    let id = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
+    id == "glass_pane" || id.ends_with("_stained_glass_pane")
+}
+
+fn is_lantern_block(block_id: &str) -> bool {
+    let id = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
+    id == "lantern"
+        || id == "soul_lantern"
+        || id == "copper_lantern"
+        || id.ends_with("_copper_lantern")
+}
+
+fn is_chain_block(block_id: &str) -> bool {
+    let id = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
+    id == "chain" || id == "iron_chain" || id == "copper_chain" || id.ends_with("_copper_chain")
+}
+
+fn is_button_block(block_id: &str) -> bool {
+    let id = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
+    id.ends_with("_button")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CasingFloorKind {
+    Normal,
+    Ice,
+    Soft,
+}
+
+fn classify_casing_floor_block(block_id: &str) -> CasingFloorKind {
+    let id = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
+    if matches!(id, "ice" | "packed_ice" | "blue_ice" | "frosted_ice") {
+        CasingFloorKind::Ice
+    } else if matches!(
+        id,
+        "powder_snow"
+            | "snow"
+            | "snow_block"
+            | "mud"
+            | "muddy_mangrove_roots"
+            | "soul_sand"
+            | "soul_soil"
+            | "moss_block"
+            | "pale_moss_block"
+            | "moss_carpet"
+            | "pale_moss_carpet"
+            | "hay_block"
+    ) || id.ends_with("_wool")
+        || id.ends_with("_carpet")
+    {
+        CasingFloorKind::Soft
+    } else {
+        CasingFloorKind::Normal
+    }
+}
+
 /// Thin/delicate Vanilla blocks that a `300 m/s` `.44-40` lead slug shatters directly in
 /// `handle_bullet_terrain_impact` (alongside `decorated_pot` and `chorus_flower`, which Horizon's
 /// `projectile_breaks_block` shatters natively right after our hook).
 fn is_fragile_bullet_shatter_block(block_id: &str, in_flower_pots_tag: bool) -> bool {
-    if in_flower_pots_tag {
+    if in_flower_pots_tag || is_glass_pane_block(block_id) {
         return true;
     }
     let id = block_id.strip_prefix("minecraft:").unwrap_or(block_id);
-    id == "glass_pane"
-        || id.ends_with("_stained_glass_pane")
-        || id == "pointed_dripstone"
+    id == "pointed_dripstone"
         || id == "sulfur_spike"
         || id == "flower_pot"
         || id.starts_with("potted_")
@@ -773,10 +832,19 @@ pub(crate) fn handle_bullet_terrain_impact(
     let is_dripstone = POINTED_DRIPSTONE_BLOCK_KEY.get().copied() == Some(hit_block)
         || block_id == POINTED_DRIPSTONE_BLOCK;
     let is_tnt = block_id == TNT_BLOCK;
+    let is_lever = block_id == LEVER_BLOCK;
+    let is_cobweb = block_id == COBWEB_BLOCK;
+    let is_glass_pane = is_glass_pane_block(block_id);
+    let is_lantern = is_lantern_block(block_id);
+    let is_chain = is_chain_block(block_id);
+    let is_button = is_button_block(block_id);
     let is_candle_cake = is_candle_cake_block(block_id);
     let in_flower_pots = host.block_in_tag(hit_block, TAG_FLOWER_POTS).unwrap_or(false);
     let in_candles = host.block_in_tag(hit_block, TAG_CANDLES).unwrap_or(false);
     let in_leaves = host.block_in_tag(hit_block, TAG_LEAVES).unwrap_or(false);
+    let in_wooden_buttons = host
+        .block_in_tag(hit_block, TAG_WOODEN_BUTTONS)
+        .unwrap_or(false);
 
     let (can_break, drop_items) = bullet_break_permissions(host, level, event.owner);
     let shooter_dist =
@@ -809,6 +877,12 @@ pub(crate) fn handle_bullet_terrain_impact(
         || is_bell
         || is_dripstone
         || is_tnt
+        || is_lever
+        || is_cobweb
+        || is_lantern
+        || is_chain
+        || is_button
+        || in_wooden_buttons
         || is_candle_cake
         || in_flower_pots
         || in_candles
@@ -1087,7 +1161,264 @@ pub(crate) fn handle_bullet_terrain_impact(
     } else if in_leaves && !underwater {
         // Soft-lead `.44-40` shears cleanly through up to 2 dry canopy leaf blocks (`72%` speed
         // retention per leaf) while bursting sheared leaf particles on entry.
-        let _ = try_perforate_foliage_on_impact(host, level, event.owner, event.block, event.at);
+        let _ = try_perforate_thin_block_on_impact(
+            host,
+            level,
+            event.owner,
+            event.block,
+            event.at,
+            LEAF_VELOCITY_RETENTION,
+        );
+    } else if is_cobweb {
+        if can_break
+            && let Ok(Some(_)) = level.destroy_block(host, event.block, false, None, false)
+        {
+            shattered_now = true;
+        }
+        if !underwater {
+            let _ = try_perforate_thin_block_on_impact(
+                host,
+                level,
+                event.owner,
+                event.block,
+                event.at,
+                COBWEB_VELOCITY_RETENTION,
+            );
+        }
+    } else if is_lever {
+        let face_prop = parse_state_property(&state_str, "face").unwrap_or("wall");
+        let facing_prop = parse_state_property(&state_str, "facing").unwrap_or("north");
+        let powered = parse_state_property(&state_str, "powered") == Some("true");
+        let ray = bullet_ray_dir.unwrap_or([
+            -f64::from(face[0]),
+            -f64::from(face[1]),
+            -f64::from(face[2]),
+        ]);
+        if evaluate_lever_shot(face_prop, facing_prop, powered, local_hit, ray) {
+            let new_powered = !powered;
+            if let Some(next_str) = replace_state_property(
+                &state_str,
+                "powered",
+                if new_powered { "true" } else { "false" },
+            ) && let Some(next_state) = host.block_state_id(&next_str)
+                && matches!(
+                    level.set_block(
+                        host,
+                        event.block,
+                        next_state,
+                        BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS,
+                    ),
+                    Ok(true)
+                )
+            {
+                let sup = attached_support_offset(face_prop, facing_prop);
+                let attached_pos = [
+                    event.block[0] + sup[0],
+                    event.block[1] + sup[1],
+                    event.block[2] + sup[2],
+                ];
+                let _ = level.update_neighbors(
+                    host,
+                    attached_pos,
+                    next_state,
+                    NeighbourUpdate::Neighbours,
+                );
+                level.play_sound(
+                    host,
+                    SND_LEVER_CLICK,
+                    event.at,
+                    SoundSource::Blocks,
+                    0.68,
+                    if new_powered { 0.64 } else { 0.52 },
+                );
+                let _ = level.game_event(
+                    host,
+                    if new_powered {
+                        GAME_EVENT_BLOCK_ACTIVATE
+                    } else {
+                        GAME_EVENT_BLOCK_DEACTIVATE
+                    },
+                    event.at,
+                    GameEventContext {
+                        source_entity: source_ent,
+                        affected_state: Some(next_state),
+                    },
+                );
+                if let Some(crit) = CRIT_KEY.get().copied() {
+                    let crit_opts = ParticleOptions::simple(crit);
+                    level.send_particles(
+                        host,
+                        &crit_opts,
+                        None,
+                        impact_fx_pos,
+                        [0.04, 0.04, 0.04],
+                        0.12,
+                        4,
+                    );
+                }
+            }
+        } else {
+            // Struck the cobblestone base bracket or pushed into the mechanical stop without toggling.
+            level.play_sound(
+                host,
+                SND_RICOCHET_STONE_CHIP,
+                event.at,
+                SoundSource::Players,
+                0.48,
+                1.55 + 0.06 * jitter,
+            );
+        }
+    } else if is_button || in_wooden_buttons {
+        let face_prop = parse_state_property(&state_str, "face").unwrap_or("wall");
+        let facing_prop = parse_state_property(&state_str, "facing").unwrap_or("north");
+        let powered = parse_state_property(&state_str, "powered") == Some("true");
+        let ray = bullet_ray_dir.unwrap_or([
+            -f64::from(face[0]),
+            -f64::from(face[1]),
+            -f64::from(face[2]),
+        ]);
+        match classify_button_shot(
+            block_id,
+            in_wooden_buttons,
+            face_prop,
+            facing_prop,
+            powered,
+            ray,
+        ) {
+            ButtonShotOutcome::ShatterFragile if can_break => {
+                if let Ok(Some(_)) = level.destroy_block(host, event.block, drop_items, None, false)
+                {
+                    shattered_now = true;
+                }
+            }
+            ButtonShotOutcome::PressStone => {
+                if let Some(next_str) = replace_state_property(&state_str, "powered", "true")
+                    && let Some(next_state) = host.block_state_id(&next_str)
+                    && matches!(
+                        level.set_block(
+                            host,
+                            event.block,
+                            next_state,
+                            BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS,
+                        ),
+                        Ok(true)
+                    )
+                {
+                    let sup = attached_support_offset(face_prop, facing_prop);
+                    let attached_pos = [
+                        event.block[0] + sup[0],
+                        event.block[1] + sup[1],
+                        event.block[2] + sup[2],
+                    ];
+                    let _ = level.update_neighbors(
+                        host,
+                        attached_pos,
+                        next_state,
+                        NeighbourUpdate::Neighbours,
+                    );
+                    let now = SERVER_TICKS.load(Ordering::Relaxed);
+                    schedule_stone_button_release(
+                        event.dimension,
+                        event.block,
+                        now + STONE_BUTTON_PRESS_TICKS,
+                    );
+                    level.play_sound(
+                        host,
+                        SND_STONE_BUTTON_ON,
+                        event.at,
+                        SoundSource::Blocks,
+                        0.60,
+                        0.62 + 0.04 * jitter,
+                    );
+                    let _ = level.game_event(
+                        host,
+                        GAME_EVENT_BLOCK_ACTIVATE,
+                        event.at,
+                        GameEventContext {
+                            source_entity: source_ent,
+                            affected_state: Some(next_state),
+                        },
+                    );
+                }
+            }
+            ButtonShotOutcome::ShatterFragile | ButtonShotOutcome::None => {}
+        }
+    } else if is_lantern && can_break {
+        let hanging = parse_state_property(&state_str, "hanging") == Some("true");
+        if hanging && local_hit[1] >= 0.58 {
+            // Precision shot on the upper chain collar snaps the suspension and drops the lantern!
+            if let Ok(Some(_)) = level.destroy_block(host, event.block, drop_items, None, false) {
+                shattered_now = true;
+                level.play_sound(
+                    host,
+                    SND_RICOCHET_METAL_HEAVY,
+                    event.at,
+                    SoundSource::Blocks,
+                    0.75,
+                    1.45 + 0.06 * jitter,
+                );
+                if let Some(crit) = CRIT_KEY.get().copied() {
+                    let crit_opts = ParticleOptions::simple(crit);
+                    level.send_particles(
+                        host,
+                        &crit_opts,
+                        None,
+                        impact_fx_pos,
+                        [0.04, 0.04, 0.04],
+                        0.16,
+                        6,
+                    );
+                }
+            }
+        } else if let Ok(Some(_)) = level.destroy_block(host, event.block, false, None, false) {
+            // Center hit on the glass lamp body shatters the lantern in a burst of flame & smoke!
+            shattered_now = true;
+            if !underwater
+                && !block_id.ends_with("soul_lantern")
+                && let Some(flame) = FLAME_KEY.get().copied()
+            {
+                let flame_opts = ParticleOptions::simple(flame);
+                level.send_particles(
+                    host,
+                    &flame_opts,
+                    None,
+                    impact_fx_pos,
+                    [0.09, 0.09, 0.09],
+                    0.05,
+                    9,
+                );
+            }
+            if let Some(smoke) = SMOKE_KEY.get().copied() {
+                let smoke_opts = ParticleOptions::simple(smoke);
+                level.send_particles(
+                    host,
+                    &smoke_opts,
+                    None,
+                    impact_fx_pos,
+                    [0.08, 0.09, 0.08],
+                    0.03,
+                    7,
+                );
+            }
+        }
+    } else if is_chain
+        && can_break
+        && parse_state_property(&state_str, "axis").unwrap_or("y") == "y"
+    {
+        // Shooting a vertical suspension chain holding a hanging lantern snaps the link cleanly!
+        let below = [event.block[0], event.block[1] - 1, event.block[2]];
+        let holds_hanging_lantern = level
+            .block_state(host, below)
+            .and_then(|st| host.block_state_string(st))
+            .is_some_and(|s| {
+                is_lantern_block(parse_block_state_id(&s))
+                    && parse_state_property(&s, "hanging") == Some("true")
+            });
+        if holds_hanging_lantern
+            && let Ok(Some(_)) = level.destroy_block(host, event.block, drop_items, None, false)
+        {
+            shattered_now = true;
+        }
     } else if is_tnt
         && !underwater
         && can_break
@@ -1171,6 +1502,53 @@ pub(crate) fn handle_bullet_terrain_impact(
         if let Ok(Some(_)) = level.destroy_block(host, event.block, drop_items, None, false) {
             shattered_now = true;
             suppress_decal = true;
+        }
+        if is_glass_pane && !underwater {
+            let _ = try_perforate_thin_block_on_impact(
+                host,
+                level,
+                event.owner,
+                event.block,
+                event.at,
+                PANE_VELOCITY_RETENTION,
+            );
+        }
+    }
+
+    // Shallow grazing ricochet (`<= ~25°`) off dry `Metal` or hard `Stone` surfaces (max 1 bounce/shot).
+    let ricocheted_now = !shattered_now
+        && !native_will_shatter
+        && !underwater
+        && !is_bell
+        && !is_lever
+        && !is_button
+        && matches!(material, ImpactMaterial::Metal | ImpactMaterial::Stone)
+        && try_ricochet_bullet_on_impact(host, event.owner, event.at, face, jitter);
+    if ricocheted_now {
+        suppress_decal = true;
+        level.play_sound(
+            host,
+            if matches!(material, ImpactMaterial::Metal) {
+                SND_RICOCHET_METAL_HEAVY
+            } else {
+                SND_RICOCHET_STONE_CHIP
+            },
+            event.at,
+            SoundSource::Players,
+            0.78,
+            1.72 + 0.10 * jitter,
+        );
+        if let Some(crit) = CRIT_KEY.get().copied() {
+            let crit_opts = ParticleOptions::simple(crit);
+            level.send_particles(
+                host,
+                &crit_opts,
+                None,
+                impact_fx_pos,
+                [0.05, 0.05, 0.05],
+                0.22,
+                7,
+            );
         }
     }
 
@@ -1919,6 +2297,18 @@ pub(crate) fn step_world_effects(host: &dyn ClientHost, dt: f32) {
                 {
                     casing.pos[1] = floor_y + CASING_REST_RADIUS;
                     let impact_speed = (-casing.vel[1]) as f32;
+                    let floor_block_pos = [
+                        casing.pos[0].floor() as i32,
+                        (floor_y - 0.04).floor() as i32,
+                        casing.pos[2].floor() as i32,
+                    ];
+                    let floor_kind = casing_level
+                        .and_then(|lvl| lvl.block_state(host, floor_block_pos))
+                        .and_then(|st| host.block_state_string(st))
+                        .map_or(CasingFloorKind::Normal, |s| {
+                            classify_casing_floor_block(parse_block_state_id(&s))
+                        });
+
                     if in_water {
                         if impact_speed > 0.35 && casing.bounces == 0 {
                             let pitch_var = 0.72 + 0.08 * fx.next_unit_f32();
@@ -1931,20 +2321,57 @@ pub(crate) fn step_world_effects(host: &dyn ClientHost, dt: f32) {
                         casing.roll_vel = 0.0;
                         casing.settled = true;
                         break;
+                    } else if floor_kind == CasingFloorKind::Soft {
+                        if impact_speed > 0.55 && casing.bounces == 0 {
+                            let pitch_var = 0.76 + 0.08 * fx.next_unit_f32();
+                            clink_sounds.push((casing.pos, 0.18, pitch_var));
+                        }
+                        casing.vel = [0.0; 3];
+                        casing.pitch_deg = 0.0;
+                        casing.pitch_vel = 0.0;
+                        casing.yaw_vel = 0.0;
+                        casing.roll_vel = 0.0;
+                        casing.settled = true;
+                        break;
                     } else if impact_speed > 0.58 && casing.bounces < 4 {
+                        let horiz_keep = if floor_kind == CasingFloorKind::Ice {
+                            0.94
+                        } else {
+                            0.62
+                        };
                         casing.vel[1] = -casing.vel[1] * 0.38;
-                        casing.vel[0] *= 0.62;
-                        casing.vel[2] *= 0.62;
+                        casing.vel[0] *= horiz_keep;
+                        casing.vel[2] *= horiz_keep;
                         casing.pitch_deg *= 0.25;
                         casing.pitch_vel *= 0.28;
-                        casing.yaw_vel *= 0.55;
+                        casing.yaw_vel *= if floor_kind == CasingFloorKind::Ice {
+                            0.85
+                        } else {
+                            0.55
+                        };
                         casing.roll_vel *= 0.65;
                         if casing.bounces < 2 {
                             let vol = if casing.bounces == 0 { 0.68 } else { 0.34 };
-                            let pitch_var = 0.94 + 0.12 * fx.next_unit_f32();
+                            let pitch_base = if floor_kind == CasingFloorKind::Ice {
+                                1.06
+                            } else {
+                                0.94
+                            };
+                            let pitch_var = pitch_base + 0.12 * fx.next_unit_f32();
                             clink_sounds.push((casing.pos, vol, pitch_var));
                         }
                         casing.bounces += 1;
+                    } else if floor_kind == CasingFloorKind::Ice
+                        && (casing.vel[0] * casing.vel[0] + casing.vel[2] * casing.vel[2]) > 0.025
+                    {
+                        // Brass casing continues skittering across slippery ice before resting!
+                        casing.vel[1] = 0.0;
+                        casing.vel[0] *= 0.94;
+                        casing.vel[2] *= 0.94;
+                        casing.pitch_deg = 0.0;
+                        casing.pitch_vel = 0.0;
+                        casing.yaw_vel *= 0.92;
+                        casing.roll_vel *= 0.85;
                     } else {
                         casing.vel = [0.0; 3];
                         casing.pitch_deg = 0.0;
