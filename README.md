@@ -86,7 +86,7 @@ assets/just_a_rifle/
   sounds/ + sounds.json     # 20 sound events across 23 48 kHz CC0 .ogg files + localized subtitles
   lang/                     # en_us, pt_br, pt_pt (141 keys: items, tooltips, 33 settings, 14 advancements)
 models/winchester_1873.bbmodel  # Blockbench source of the rifle's 3D model
-docs/                       # GitHub Pages download portal (PT-BR / EN, audio preview & live release sync)
+docs/                       # Minimalist GitHub Pages download screen (PT-BR / EN & live release sync)
 tools/
   verify_assets.py          # zero-dependency manifest, JSON, 48 kHz Vorbis, credits, lang & PNG verifier
   build_pages.py            # syncs docs/build-info.json & bundles .hmod + SHA-256 into GitHub Pages
