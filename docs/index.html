@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Just a Rifle — Download (.hmod) | Winchester 1873 para Horizon</title>
+  <meta
+    name="description"
+    content="Baixe a versão mais recente de Just a Rifle (just_a_rifle.hmod) para Horizon (Minecraft: Java Edition 26.3 em Rust). Winchester 1873 .44-40 em WebAssembly, áudio espacial 3D 48 kHz e física balística."
+  />
+  <meta property="og:title" content="Just a Rifle — Winchester 1873 (.44-40) para Horizon" />
+  <meta
+    property="og:description"
+    content="Apenas um rifle de alavanca feito com precisão cirúrgica em um único pacote .hmod WebAssembly sempre atualizado."
+  />
+  <meta property="og:image" content="./assets/icon.png" />
+  <link rel="icon" type="image/png" href="./assets/icon.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#top">
+        <img class="pixel-art" src="./assets/icon.png" alt="Just a Rifle icon" width="36" height="36" />
+        <span class="brand-title">Just a Rifle</span>
+        <span class="version-pill mono" id="nav-version">v0.11.0</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#install" class="hide-mobile" data-i18n="nav.install">Instalação</a>
+        <a href="#features" class="hide-mobile" data-i18n="nav.features">Recursos</a>
+        <a href="#releases" data-i18n="nav.releases">Versões</a>
+        <a href="https://github.com/celso-abreu/Just_a_Rifle" target="_blank" rel="noopener">GitHub</a>
+        <button type="button" class="lang-btn" id="lang-toggle" aria-label="Alternar idioma">EN</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <div class="eyebrow">
+            <span>WINCHESTER MODEL 1873 · .44-40 WCF · HORIZON WASM MOD</span>
+          </div>
+          <h1 data-i18n="hero.title">Apenas um rifle. Feito com precisão.</h1>
+          <p class="hero-lead" data-i18n="hero.lead">
+            Uma única carabina de alavanca artesanal para o <strong>Horizon</strong> (Minecraft: Java Edition 26.3 em Rust) — sem pacotes inchados de armas, distribuída como um único arquivo <code>.hmod</code> WebAssembly leve, seguro e sempre sincronizado com a branch principal.
+          </p>
+
+          <div class="download-box">
+            <div class="download-primary-row">
+              <a
+                id="primary-download-btn"
+                class="btn-download"
+                href="https://github.com/celso-abreu/Just_a_Rifle/releases/latest/download/just_a_rifle.hmod"
+                download="just_a_rifle.hmod"
+              >
+                <span>⬇ <span data-i18n="dl.cta">Baixar</span> <code>just_a_rifle.hmod</code></span>
+                <span class="dl-sub mono" id="dl-badge">v0.11.0</span>
+              </a>
+              <a
+                id="release-notes-btn"
+                class="btn-secondary"
+                href="https://github.com/celso-abreu/Just_a_Rifle/releases"
+                target="_blank"
+                rel="noopener"
+                data-i18n="dl.releases_btn"
+              >
+                Releases no GitHub ↗
+              </a>
+            </div>
+
+            <div class="sync-status">
+              <span>
+                <span class="live-dot"></span>
+                <span id="sync-status-text" data-i18n="dl.sync_ready">
+                  Sempre atualizado · Build oficial verificado
+                </span>
+              </span>
+              <span class="mono" id="download-counter"></span>
+            </div>
+
+            <div class="meta-grid">
+              <div class="meta-item">
+                <span class="meta-label" data-i18n="meta.version">Versão Atual</span>
+                <span class="meta-value mono" id="meta-version">v0.11.0</span>
+              </div>
+              <div class="meta-item">
+                <span class="meta-label" data-i18n="meta.format">Pacote</span>
+                <span class="meta-value mono" id="meta-size">.hmod (WASM)</span>
+              </div>
+              <div class="meta-item">
+                <span class="meta-label">Horizon SDK</span>
+                <span class="meta-value mono" id="meta-sdk">f1bb66f (MC 26.3)</span>
+              </div>
+              <div class="meta-item">
+                <span class="meta-label" data-i18n="meta.updated">Atualizado</span>
+                <span class="meta-value mono" id="meta-date">main</span>
+              </div>
+            </div>
+
+            <div class="sha-row" id="sha-row" hidden>
+              <span class="sha-text mono">
+                SHA-256: <span id="sha-value">—</span>
+              </span>
+              <button type="button" class="copy-mini-btn" id="copy-sha-btn" data-i18n="dl.copy_sha">
+                Copiar SHA-256
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <aside class="plaque-card" aria-label="Especificações Winchester 1873">
+          <span class="rivet tl"></span>
+          <span class="rivet tr"></span>
+          <span class="rivet bl"></span>
+          <span class="rivet br"></span>
+
+          <div class="plaque-visual">
+            <img
+              class="pixel-art"
+              src="./assets/icon.png"
+              alt="Winchester 1873 e cartucho .44-40"
+              width="232"
+              height="232"
+            />
+          </div>
+
+          <div>
+            <div class="ballistics-strip">
+              <div class="stat-chip">
+                <strong class="mono">14 / 21</strong>
+                <span data-i18n="stat.damage">Dano / Headshot</span>
+              </div>
+              <div class="stat-chip">
+                <strong class="mono">300 m/s</strong>
+                <span data-i18n="stat.speed">Velocidade</span>
+              </div>
+              <div class="stat-chip">
+                <strong class="mono">8 .44-40</strong>
+                <span data-i18n="stat.tube">Tubo</span>
+              </div>
+              <div class="stat-chip">
+                <strong class="mono" id="stat-options">33</strong>
+                <span data-i18n="stat.config">Opções Config</span>
+              </div>
+            </div>
+
+            <div class="audio-box">
+              <div class="audio-box-label" data-i18n="audio.label">
+                Prévia de Áudio CC0 (48 kHz)
+              </div>
+              <div class="audio-buttons">
+                <button type="button" class="sound-btn" data-sound="./assets/audio/winchester_fire.ogg">
+                  ▶ <span data-i18n="audio.fire">Disparo</span>
+                </button>
+                <button type="button" class="sound-btn" data-sound="./assets/audio/winchester_lever.ogg">
+                  ▶ <span data-i18n="audio.lever">Alavanca</span>
+                </button>
+                <button type="button" class="sound-btn" data-sound="./assets/audio/winchester_bullet_whiz_1.ogg">
+                  ▶ <span data-i18n="audio.whiz">Ricochete</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="section" id="install">
+      <div class="container">
+        <div class="section-header">
+          <h2 data-i18n="install.title">Como Instalar em 30 Segundos</h2>
+          <p data-i18n="install.subtitle">
+            Pacote WebAssembly puro (<code>.hmod</code>) — sem compilação manual e sem aviso de código nativo.
+          </p>
+        </div>
+
+        <div class="steps-grid">
+          <div class="step-card">
+            <div class="step-num">1</div>
+            <h3 data-i18n="install.s1_title">Baixe o pacote .hmod</h3>
+            <p data-i18n="install.s1_desc">
+              Clique em <strong>Baixar <code>just_a_rifle.hmod</code></strong> acima para obter o arquivo mais recente já verificado pelo CI.
+            </p>
+          </div>
+          <div class="step-card">
+            <div class="step-num">2</div>
+            <h3 data-i18n="install.s2_title">Coloque em horizon-mods/</h3>
+            <p data-i18n="install.s2_desc">
+              No launcher do Horizon, abra a instância, clique em <strong>Abrir a pasta da instância</strong> e solte o arquivo dentro da pasta <code>horizon-mods/</code> (crie-a se não existir).
+            </p>
+          </div>
+          <div class="step-card">
+            <div class="step-num">3</div>
+            <h3 data-i18n="install.s3_title">Entre no mundo e jogue</h3>
+            <p data-i18n="install.s3_desc">
+              Pronto! Personalize mira, HUD, volume por canal e efeitos em <strong>Opções &gt; Mods &gt; Just a Rifle &gt; Config</strong>.
+            </p>
+          </div>
+        </div>
+
+        <div class="wasm-callout" data-i18n="install.note">
+          <strong>Dica:</strong> Não use o botão <em>"Add a native mod from GitHub"</em> do launcher — essa opção aceita apenas mods nativos (<code>.dll</code>/<code>.so</code>) e recusa pacotes seguros WebAssembly (<code>.hmod</code>). Basta copiar o arquivo <code>just_a_rifle.hmod</code> para <code>horizon-mods/</code>.
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-header">
+          <h2 data-i18n="feat.title">Destaques do Mod</h2>
+          <p data-i18n="feat.subtitle">
+            Engenharia focada em uma única arma icônica com física, acústica e integração completa ao Survival.
+          </p>
+        </div>
+
+        <div class="features-grid">
+          <div class="feature-card">
+            <h3 data-i18n="feat.c1_title">Balística .44-40 &amp; Física Direcional</h3>
+            <ul>
+              <li data-i18n="feat.c1_b1">14 de dano base e 21 (1,5×) em headshots sub-tick 3D raio-AABB com queda suave acima de 40 m.</li>
+              <li data-i18n="feat.c1_b2">Atravessa folhas, vidraças e teias de aranha, e ricocheteia em ângulos rasantes (&lt;= 25°) em metal e pedra.</li>
+              <li data-i18n="feat.c1_b3">Alavancas obedecem ao ponto e direção do tiro; botões de madeira quebram enquanto os de pedra acionam no impacto frontal.</li>
+              <li data-i18n="feat.c1_b4">Apaga pavios de velas de raspão, derruba lanternas pela corrente, empurra vagões nos trilhos e acende TNT.</li>
+            </ul>
+          </div>
+
+          <div class="feature-card">
+            <h3 data-i18n="feat.c2_title">Áudio Espacial 3D (48 kHz)</h3>
+            <ul>
+              <li data-i18n="feat.c2_b1">23 arquivos Vorbis .ogg CC0 padronizados em 48 kHz (21 Mono 3D espaciais + 2 Stereo locais).</li>
+              <li data-i18n="feat.c2_b2">Estalo supersônico (bullet crack) e assobio Doppler (whiz) na passagem próxima do projétil.</li>
+              <li data-i18n="feat.c2_b3">Ecos reais de caverna vs. vale aberto com atraso acústico (340 m/s) e concussão interna opcional.</li>
+              <li data-i18n="feat.c2_b4">Foley 3D completo em multiplayer: recarga, ciclo da alavanca e cápsulas deslizando no gelo ou amortecendo na neve.</li>
+            </ul>
+          </div>
+
+          <div class="feature-card">
+            <h3 data-i18n="feat.c3_title">Animação 3D, HUD &amp; Sobrevivência</h3>
+            <ul>
+              <li data-i18n="feat.c3_b1"> Conjunto articulado em 5 peças + malhas 3D LOD leves para inventário sem quedas de FPS.</li>
+              <li data-i18n="feat.c3_b2">5 posturas em 3ª pessoa (F5/multiplayer) e bandoleira diagonal nas costas ao equipar na mão secundária (F).</li>
+              <li data-i18n="feat.c3_b3">14 conquistas, espólio em minas/postos/mansões/pirâmides e cartuchos .44-40 largados por Illagers.</li>
+              <li data-i18n="feat.c3_b4">Proteção contra corrupção de munição em Bigorna/Rebolo/Mending e tradução em PT-BR, PT-PT e EN-US.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="recipes-grid">
+          <div class="recipe-card">
+            <div>
+              <h3>Winchester 1873</h3>
+              <p style="margin:0;color:var(--text-muted);font-size:0.88rem;" data-i18n="recipe.rifle">
+                Bancada 3×3: 1× Gancho de Armadilha, 4× Barras de Ferro, 1× Tábua de Carvalho e 1× Graveto.
+              </p>
+            </div>
+            <div class="craft-table" aria-label="Receita Winchester 1873">
+              <div class="craft-slot" title="Tripwire Hook">Gancho</div>
+              <div class="craft-slot" title="Iron Ingot">Ferro</div>
+              <div class="craft-slot"></div>
+              <div class="craft-slot" title="Iron Ingot">Ferro</div>
+              <div class="craft-slot" title="Oak Planks">Tábua</div>
+              <div class="craft-slot" title="Iron Ingot">Ferro</div>
+              <div class="craft-slot"></div>
+              <div class="craft-slot" title="Stick">Graveto</div>
+              <div class="craft-slot" title="Iron Ingot">Ferro</div>
+            </div>
+          </div>
+
+          <div class="recipe-card">
+            <div>
+              <h3 data-i18n="recipe.ammo_title">Cartuchos .44-40 (×6)</h3>
+              <p style="margin:0;color:var(--text-muted);font-size:0.88rem;" data-i18n="recipe.ammo">
+                Receita sem forma (Shapeless): 1× Pólvora + 1× Barra de Cobre + 1× Pepita de Ferro → 6 cartuchos.
+              </p>
+            </div>
+            <div class="craft-table" aria-label="Receita Cartucho .44-40">
+              <div class="craft-slot" title="Gunpowder">Pólvora</div>
+              <div class="craft-slot" title="Copper Ingot">Cobre</div>
+              <div class="craft-slot" title="Iron Nugget">Pepita</div>
+              <div class="craft-slot"></div>
+              <div class="craft-slot">
+                <img class="pixel-art" src="./assets/cartridge_44.png" alt=".44-40" width="24" height="24" />
+              </div>
+              <div class="craft-slot"></div>
+              <div class="craft-slot"></div>
+              <div class="craft-slot"></div>
+              <div class="craft-slot"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="releases">
+      <div class="container">
+        <div class="section-header">
+          <h2 data-i18n="rel.title">Notas da Versão &amp; Histórico</h2>
+          <p data-i18n="rel.subtitle">
+            Gerado automaticamente a partir do CHANGELOG.md e da API de Releases do GitHub a cada atualização na branch main.
+          </p>
+        </div>
+
+        <div class="releases-layout">
+          <div class="panel-card">
+            <h3 data-i18n="rel.changelog_heading">Últimas Alterações</h3>
+            <div id="changelog-container">
+              <p style="color:var(--text-muted);font-size:0.9rem;">Carregando histórico...</p>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <h3 data-i18n="rel.builds_heading">Downloads Diretos (Releases)</h3>
+            <div id="releases-list">
+              <p style="color:var(--text-muted);font-size:0.9rem;">Consultando GitHub Releases...</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>
+        <strong>Just a Rifle</strong> · MIT License ·
+        <a href="https://github.com/celso-abreu/Just_a_Rifle" target="_blank" rel="noopener">celso-abreu/Just_a_Rifle</a>
+      </span>
+      <span id="footer-build-stamp" class="mono">Horizon WASM (.hmod)</span>
+    </div>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

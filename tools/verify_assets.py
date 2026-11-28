@@ -95,12 +95,23 @@ def main() -> None:
     assert sdk_pin, "Missing 40-hex [package.metadata.horizon] sdk pin in Cargo.toml"
     sdk_sha = sdk_pin.group(1)
 
-    for wf_name in ("build-mod.yml", "release.yml"):
+    for wf_name in ("build-mod.yml", "release.yml", "pages.yml"):
         wf_txt = (ROOT / ".github" / "workflows" / wf_name).read_text()
         wf_pin = re.search(r"HORIZON_SDK_COMMIT:\s*([0-9a-f]{40})", wf_txt)
         assert wf_pin and wf_pin.group(1) == sdk_sha, (
             f"{wf_name} HORIZON_SDK_COMMIT does not match Cargo.toml sdk ({sdk_sha})"
         )
+
+    pages_info_path = ROOT / "docs" / "build-info.json"
+    assert (ROOT / "docs" / "index.html").is_file(), "Missing docs/index.html"
+    assert pages_info_path.is_file(), "Missing docs/build-info.json (run tools/build_pages.py --sync-docs)"
+    pages_info = json.loads(pages_info_path.read_text())
+    assert pages_info.get("version") == ver, (
+        f"docs/build-info.json version ({pages_info.get('version')}) != {ver}"
+    )
+    assert pages_info.get("sdk_commit") == sdk_sha, (
+        f"docs/build-info.json sdk_commit != Cargo.toml sdk ({sdk_sha})"
+    )
 
     # Verify README.md Layout lists exact `src/*.rs` and `tools/*.py` files on disk.
     disk_rs = {p.name for p in (ROOT / "src").glob("*.rs")}
