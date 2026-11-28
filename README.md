@@ -2,6 +2,8 @@
 
 Just one finely crafted lever-action rifle for [Horizon](https://github.com/horizon-rust/horizon) (Minecraft: Java Edition 26.3 in Rust) — no bloated gunpack, packaged as a single lightweight WebAssembly `.hmod`.
 
+**[⬇ Official Download Page (GitHub Pages)](https://celso-abreu.github.io/Just_a_Rifle/)** · **[Latest Release (`.hmod`)](https://github.com/celso-abreu/Just_a_Rifle/releases/latest)**
+
 **v0.11.0 — articulated multi-part Winchester 1873 (`body`, `lever`, `hammer`, `trigger`, `gate`, `cartridge`, + 3D LOD meshes), `.44-40` terminal ballistics (`14` base / `21` `1.5×` sub-tick ray-AABB headshots, smooth `> 40 m` falloff, foliage perforation, shield impact & TNT detonation), 3D spatial acoustic system (`23` `48 kHz` CC0 `.ogg` assets: supersonic cracks, Doppler whizzes, cave/valley echoes, indoor blast concussion & multiplayer 3D foley), barrel heat & water quenching, dual-zone candle wick vs. wax-burst physics, Sculk/Warden vibrations, Illager ammo drops, 14 advancements + structure chest loot, 33-option Mod Config, and `en_us` / `pt_br` / `pt_pt` localization.**
 
 ## How it plays
@@ -37,11 +39,11 @@ The Horizon build this mod targets is pinned in `Cargo.toml` (`[package.metadata
 
 This is a **wasm** mod: install the packaged `.hmod`, no build needed.
 
-1. Download `just_a_rifle.hmod` from the [latest release](https://github.com/celso-abreu/Just_a_Rifle/releases/latest).
+1. Download `just_a_rifle.hmod` from the **[Download Page](https://celso-abreu.github.io/Just_a_Rifle/)** (or [GitHub Releases](https://github.com/celso-abreu/Just_a_Rifle/releases/latest)).
 2. Drop it into the instance's **`horizon-mods/`** folder (from the launcher: open the instance and use **Open the instance folder**; create `horizon-mods` if missing).
 3. Play — wasm mods need no native-code consent.
 
-Note: the launcher's *Add a native mod from GitHub* dialog is for **native** mods only; it refuses wasm packages (`not a native package`). Tagged releases (`v*`, matching `version` in `horizon-mod.toml`) are built, checked, and published by `.github/workflows/release.yml`.
+Note: the launcher's *Add a native mod from GitHub* dialog is for **native** mods only; it refuses wasm packages (`not a native package`). Every push to `main` automatically verifies, publishes the latest release `.hmod`, and updates GitHub Pages via `.github/workflows/pages.yml` (tagged releases also run `.github/workflows/release.yml`).
 
 ## CI
 
@@ -84,8 +86,10 @@ assets/just_a_rifle/
   sounds/ + sounds.json     # 20 sound events across 23 48 kHz CC0 .ogg files + localized subtitles
   lang/                     # en_us, pt_br, pt_pt (141 keys: items, tooltips, 33 settings, 14 advancements)
 models/winchester_1873.bbmodel  # Blockbench source of the rifle's 3D model
+docs/                       # GitHub Pages download portal (PT-BR / EN, audio preview & live release sync)
 tools/
   verify_assets.py          # zero-dependency manifest, JSON, 48 kHz Vorbis, credits, lang & PNG verifier
+  build_pages.py            # syncs docs/build-info.json & bundles .hmod + SHA-256 into GitHub Pages
   make_textures.py          # deterministic pure-Python generator for item, decal & icon.png art
   bbmodel_convert.py        # converts the .bbmodel into item/special JSONs and rifle_texture.png
 ```
