@@ -53,7 +53,7 @@ pub(crate) const SND_TNT_PRIMED: &str = "minecraft:entity.tnt.primed";
 pub(crate) const SND_WATER_SPLASH: &str = "minecraft:entity.fishing_bobber.splash";
 pub(crate) const SND_WATER_BUBBLES: &str = "minecraft:block.bubble_column.upwards_inside";
 pub(crate) const SND_LAVA_EXTINGUISH: &str = "minecraft:block.lava.extinguish";
-pub(crate) const SND_HIT_CONFIRM_SUBTLE: &str = "minecraft:entity.arrow.hit";
+pub(crate) const SND_HIT_CONFIRM_SUBTLE: &str = SND_IMPACT_FLESH;
 pub(crate) const SND_HIT_CONFIRM_CHIME: &str = "minecraft:block.note_block.bell";
 
 pub(crate) const RELOAD_MAPPING: &str = "reload";
@@ -176,6 +176,8 @@ pub(crate) const TP_CUE_RELOAD_END_NORM: i32 = 4;
 pub(crate) const TP_CUE_DRY_CLICK: i32 = 5;
 pub(crate) const TP_CUE_LAST_SHOT_EJECT: i32 = 6;
 pub(crate) const TP_CUE_EMPTY_CHAMBER_LEVER: i32 = 7;
+pub(crate) const TP_STATE_SPRINT_START: i32 = 8;
+pub(crate) const TP_STATE_SPRINT_STOP: i32 = 9;
 pub(crate) const TP_BROADCAST_RADIUS_SQ: f64 = 96.0 * 96.0;
 
 /// Foliage/pane/cobweb perforation, grazing ricochets, mechanical switches & barrel heat.

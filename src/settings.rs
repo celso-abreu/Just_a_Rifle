@@ -103,7 +103,7 @@ impl HitConfirmSound {
 
     pub(crate) const fn sound_spec(self) -> Option<(&'static str, f32, f32)> {
         match self {
-            Self::Subtle => Some((SND_HIT_CONFIRM_SUBTLE, 0.44, 1.26)),
+            Self::Subtle => Some((SND_HIT_CONFIRM_SUBTLE, 0.28, 1.08)),
             Self::Chime => Some((SND_HIT_CONFIRM_CHIME, 0.56, 1.54)),
             Self::Click => Some((SND_HIT_CLICK, 0.48, 1.00)),
             Self::Off => None,
@@ -276,7 +276,7 @@ impl Default for ClientSettings {
             vol_impacts: 1.0,
 
             vol_feedback: 1.0,
-            hit_confirm_sound: HitConfirmSound::Subtle,
+            hit_confirm_sound: HitConfirmSound::Off,
             target_chime_mode: TargetChimeMode::InnerRings,
             dry_click_alert: true,
 
@@ -350,7 +350,7 @@ pub(crate) fn refresh_client_settings(host: &dyn ClientHost) {
 
         vol_feedback: pct(host, KEY_AUDIO_FEEDBACK, 100.0, 0.0, 200.0),
         hit_confirm_sound: HitConfirmSound::from_index(
-            host.setting_choice(KEY_FEEDBACK_HIT_SOUND).unwrap_or(0),
+            host.setting_choice(KEY_FEEDBACK_HIT_SOUND).unwrap_or(3),
         ),
         target_chime_mode: TargetChimeMode::from_index(
             host.setting_choice(KEY_FEEDBACK_TARGET_CHIME).unwrap_or(0),
@@ -587,7 +587,7 @@ pub(crate) fn setting_specs() -> Vec<SettingSpec> {
         choice_opt(
             KEY_FEEDBACK_HIT_SOUND,
             &["subtle", "chime", "click", "off"],
-            0,
+            3,
         ),
         choice_opt(
             KEY_FEEDBACK_TARGET_CHIME,
@@ -727,7 +727,17 @@ mod tests {
         let (fire_v, _) = mix_client_sound(&loud, SoundChannel::FireBlast, 2.50, 1.0).unwrap();
         let (thump_v, _) = mix_client_sound(&loud, SoundChannel::BassThump, 1.15, 1.0).unwrap();
         assert!(thump_v <= 2.50 && thump_v < fire_v);
+        assert_eq!(ClientSettings::default().hit_confirm_sound, HitConfirmSound::Off);
+        assert_eq!(HitConfirmSound::Off.sound_spec(), None);
         assert_eq!(HitConfirmSound::Click.sound_spec(), Some((SND_HIT_CLICK, 0.48, 1.00)));
+        for idx in 0..=3 {
+            if let Some((snd, _, _)) = HitConfirmSound::from_index(idx).sound_spec() {
+                assert!(
+                    !snd.contains("arrow"),
+                    "hit confirm option {idx} must never use an arrow sound: {snd}"
+                );
+            }
+        }
         assert_eq!(default_channel_for_local_sound(SND_SLING), SoundChannel::Handling);
         assert_eq!(default_channel_for_local_sound(SND_DRY_FIRE), SoundChannel::Feedback);
         assert_eq!(default_channel_for_local_sound(SND_ECHO_OPEN), SoundChannel::Echo);

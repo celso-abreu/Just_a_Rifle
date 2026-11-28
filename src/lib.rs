@@ -54,8 +54,9 @@ use crate::ballistics::{
     tick_pending_impacts,
 };
 use crate::client_audio::{
-    cancel_action_sound, clear_all_tracked_sounds, client_pitch_jitter, flush_pending_concussion,
-    on_rifle_acoustic_sync, on_rifle_skin_sync, on_rifle_sync, on_rifle_tp_sync, play_local_foley,
+    cancel_action_sound, clear_all_tracked_sounds, clear_remote_pose_tables, client_pitch_jitter,
+    estimate_remote_entity_sprinting, flush_pending_concussion, on_rifle_acoustic_sync,
+    on_rifle_skin_sync, on_rifle_sync, on_rifle_tp_sync, play_local_foley,
     play_local_foley_channel, play_tracked_action_sound, prune_remote_client_tables,
     reset_concussion_state, ActionSoundTag, REMOTE_TP_STATES,
 };
@@ -77,8 +78,8 @@ use crate::pose::{
 use crate::server::{
     consume_bullet_water_splash_on_impact, emit_entity_ballistic_impact_sound,
     find_active_bullet_ray, flush_bullet_flyby_on_impact, on_rifle_input, prune_stale_server_maps,
-    reset_server_state, rounds, tick_active_bullets, tick_barrel_heat, tick_reload_sessions,
-    tick_stone_button_releases, EntityImpactKind, Winchester,
+    reset_server_state, rounds, tick_active_bullets, tick_barrel_heat, tick_player_sprints,
+    tick_reload_sessions, tick_stone_button_releases, EntityImpactKind, Winchester,
 };
 use crate::settings::{
     classify_incoming_level_sound, client_settings, mark_settings_dirty, mix_client_sound,
@@ -165,6 +166,13 @@ pub(crate) static AIMING: AtomicBool = AtomicBool::new(false);
 pub(crate) static CLIENT_RELOADING: AtomicBool = AtomicBool::new(false);
 pub(crate) static CLIENT_SPRINTING: AtomicBool = AtomicBool::new(false);
 pub(crate) static CLIENT_SNEAKING: AtomicBool = AtomicBool::new(false);
+static LOCAL_SPRINT_LATCH: AtomicBool = AtomicBool::new(false);
+static PREV_FORWARD_DOWN: AtomicBool = AtomicBool::new(false);
+static PREV_SPRINT_DOWN: AtomicBool = AtomicBool::new(false);
+static LAST_FORWARD_TAP_TICK: AtomicU64 = AtomicU64::new(0);
+static LOCAL_SPRINT_STARTED_TICK: AtomicU64 = AtomicU64::new(0);
+pub(crate) static SERVER_LOCAL_SPRINT_UNTIL_TICK: AtomicU64 = AtomicU64::new(0);
+static RENDER_CLOCK_SECS_BITS: AtomicU32 = AtomicU32::new(0);
 static PENDING_FIRE: AtomicBool = AtomicBool::new(false);
 static PENDING_RELOAD_CANCEL: AtomicBool = AtomicBool::new(false);
 pub(crate) static PENDING_AUTO_RELOAD: AtomicBool = AtomicBool::new(false);
@@ -904,12 +912,18 @@ impl Hooks for Mod {
             mark_settings_dirty();
             CLIENT_SPRINTING.store(false, Ordering::Relaxed);
             CLIENT_SNEAKING.store(false, Ordering::Relaxed);
+            LOCAL_SPRINT_LATCH.store(false, Ordering::Relaxed);
+            PREV_FORWARD_DOWN.store(false, Ordering::Relaxed);
+            PREV_SPRINT_DOWN.store(false, Ordering::Relaxed);
+            LAST_FORWARD_TAP_TICK.store(0, Ordering::Relaxed);
+            LOCAL_SPRINT_STARTED_TICK.store(0, Ordering::Relaxed);
+            SERVER_LOCAL_SPRINT_UNTIL_TICK.store(0, Ordering::Relaxed);
             CLIENT_RELOADING.store(false, Ordering::Relaxed);
             LOCAL_ENTITY_ID.store(0, Ordering::Relaxed);
             LOCAL_RESERVE_AMMO.store(0, Ordering::Relaxed);
             LOCAL_OFFHAND_PACKED.store(0, Ordering::Relaxed);
             SLUNG_RIFLES.lock().unwrap().clear();
-            REMOTE_TP_STATES.lock().unwrap().clear();
+            clear_remote_pose_tables();
             clear_world_effects();
             crate::ballistics::clear_all_pending_impacts();
             reset_server_state();
@@ -1052,6 +1066,8 @@ impl Hooks for Mod {
             }
             CLIENT_SPRINTING.store(false, Ordering::Relaxed);
             CLIENT_SNEAKING.store(false, Ordering::Relaxed);
+            LOCAL_SPRINT_LATCH.store(false, Ordering::Relaxed);
+            SERVER_LOCAL_SPRINT_UNTIL_TICK.store(0, Ordering::Relaxed);
             if CLIENT_RELOADING.swap(false, Ordering::Relaxed) {
                 let _ = input.send(host, &RifleInput::simple(ACTION_RELOAD_CANCEL));
             }
@@ -1061,7 +1077,49 @@ impl Hooks for Mod {
         let sneak_down = matches!(host.mapping("key.sneak"), Ok(Some(m)) if m.down);
         let sprint_down = matches!(host.mapping("key.sprint"), Ok(Some(m)) if m.down);
         let forward_down = matches!(host.mapping("key.forward"), Ok(Some(m)) if m.down);
-        let sprinting = sprint_down && forward_down && !sneak_down;
+        let forward_just_pressed =
+            forward_down && !PREV_FORWARD_DOWN.swap(forward_down, Ordering::Relaxed);
+        let sprint_just_pressed =
+            sprint_down && !PREV_SPRINT_DOWN.swap(sprint_down, Ordering::Relaxed);
+        let double_tap_forward = if forward_just_pressed {
+            let prev = LAST_FORWARD_TAP_TICK.swap(tick, Ordering::Relaxed);
+            prev != 0 && tick.saturating_sub(prev) <= 7
+        } else {
+            false
+        };
+
+        let server_sprinting = tick < SERVER_LOCAL_SPRINT_UNTIL_TICK.load(Ordering::Relaxed);
+        let mut sprint_latched = LOCAL_SPRINT_LATCH.load(Ordering::Relaxed);
+        if !forward_down || sneak_down {
+            sprint_latched = false;
+            SERVER_LOCAL_SPRINT_UNTIL_TICK.store(0, Ordering::Relaxed);
+        } else if sprint_just_pressed
+            || double_tap_forward
+            || (sprint_down && !AIMING.load(Ordering::Relaxed))
+        {
+            if !sprint_latched {
+                LOCAL_SPRINT_STARTED_TICK.store(tick, Ordering::Relaxed);
+            }
+            sprint_latched = true;
+        } else if AIMING.load(Ordering::Relaxed) {
+            // Pressing ADS without actively holding `key.sprint` cleanly drops latched sprint.
+            sprint_latched = false;
+            SERVER_LOCAL_SPRINT_UNTIL_TICK.store(0, Ordering::Relaxed);
+        } else if sprint_latched
+            && !sprint_down
+            && !server_sprinting
+            && tick.saturating_sub(LOCAL_SPRINT_STARTED_TICK.load(Ordering::Relaxed)) > 4
+            && horiz_speed < 0.08
+        {
+            // Running head-on into an obstacle drops latched sprint just like vanilla.
+            sprint_latched = false;
+        }
+        LOCAL_SPRINT_LATCH.store(sprint_latched, Ordering::Relaxed);
+
+        let sprinting = (sprint_latched || server_sprinting)
+            && forward_down
+            && !sneak_down
+            && (sprint_down || sprint_just_pressed || !AIMING.load(Ordering::Relaxed));
         CLIENT_SNEAKING.store(sneak_down, Ordering::Relaxed);
         CLIENT_SPRINTING.store(sprinting, Ordering::Relaxed);
 
@@ -1181,6 +1239,7 @@ impl Hooks for Mod {
         };
         let now = SERVER_TICKS.load(Ordering::Relaxed);
         tick_reload_sessions(host, now);
+        tick_player_sprints(host, now);
         tick_active_bullets(host, now);
         tick_barrel_heat(host, now);
         tick_stone_button_releases(host, now);
@@ -1197,6 +1256,13 @@ impl Hooks for Mod {
         if dt <= 0.0 {
             return;
         }
+        let prev_clock = f32::from_bits(RENDER_CLOCK_SECS_BITS.load(Ordering::Relaxed));
+        let next_clock = if prev_clock.is_finite() {
+            (prev_clock + dt) % 1_000.0
+        } else {
+            0.0
+        };
+        RENDER_CLOCK_SECS_BITS.store(next_clock.to_bits(), Ordering::Relaxed);
         let cfg = client_settings();
 
         let hit_rem = f32::from_bits(HITMARKER_TIMER_BITS.load(Ordering::Relaxed));
@@ -1518,21 +1584,26 @@ impl Hooks for Mod {
         if event.hand == Hand::Main && event.stack.item() == rifle {
             let local_id = LOCAL_ENTITY_ID.load(Ordering::Relaxed);
             let is_local = local_id != 0 && event.entity_id == local_id;
+            // Match `items/winchester_1873.json`'s `"minecraft:using_item"` ADS branch 1-to-1 so
+            // `ArmPose::CrossbowHold` and the ADS item matrix always switch on the exact same frame.
+            let using_main_hand = event.humanoid.use_hand == Some(Hand::Main);
 
             let (reloading, lever_cycling, aiming_ads, sprinting) = if is_local {
                 let action = client_anim().lock().unwrap().action;
-                let cyc = matches!(
-                    action,
-                    ActionAnim::FireCycle {
-                        keep_uncocked: false,
-                        elapsed,
-                        ..
-                    } if elapsed >= LEVER_DELAY_SECS * 0.6
-                ) || matches!(
-                    action,
-                    ActionAnim::ReloadEndEmpty { elapsed, .. } if elapsed >= 0.15
-                );
-                let rel = !cyc
+                let cyc = !using_main_hand
+                    && (matches!(
+                        action,
+                        ActionAnim::FireCycle {
+                            keep_uncocked: false,
+                            elapsed,
+                            ..
+                        } if elapsed >= LEVER_DELAY_SECS * 0.6
+                    ) || matches!(
+                        action,
+                        ActionAnim::ReloadEndEmpty { elapsed, .. } if elapsed >= 0.15
+                    ));
+                let rel = !using_main_hand
+                    && !cyc
                     && (CLIENT_RELOADING.load(Ordering::Relaxed)
                         || matches!(
                             action,
@@ -1541,11 +1612,7 @@ impl Hooks for Mod {
                                 | ActionAnim::ReloadEndNorm { .. }
                                 | ActionAnim::ReloadEndEmpty { .. }
                         ));
-                let ads = (AIMING.load(Ordering::Relaxed)
-                    || aim_progress() > 0.35
-                    || event.humanoid.use_hand == Some(Hand::Main))
-                    && !rel
-                    && !cyc;
+                let ads = using_main_hand;
                 let spr = CLIENT_SPRINTING.load(Ordering::Relaxed) && !ads && !rel;
                 (rel, cyc, ads, spr)
             } else {
@@ -1554,32 +1621,33 @@ impl Hooks for Mod {
                     .unwrap()
                     .get(&event.entity_id)
                     .copied();
-                let rel = matches!(
-                    remote,
-                    Some(r) if r.state == TP_STATE_RELOADING && now.saturating_sub(r.set_tick) <= 120
-                );
-                let cyc = matches!(
-                    remote,
-                    Some(r) if r.state == TP_STATE_LEVER_CYCLE && now.saturating_sub(r.set_tick) <= 11
-                );
-                let ads = event.humanoid.use_hand == Some(Hand::Main) && !rel && !cyc;
+                let rel = !using_main_hand
+                    && matches!(
+                        remote,
+                        Some(r) if r.state == TP_STATE_RELOADING && now.saturating_sub(r.set_tick) <= 120
+                    );
+                let cyc = !using_main_hand
+                    && matches!(
+                        remote,
+                        Some(r) if r.state == TP_STATE_LEVER_CYCLE && now.saturating_sub(r.set_tick) <= 11
+                    );
+                let ads = using_main_hand;
+                let synced_sprint = remote.is_some_and(|r| now < r.sprint_until_tick);
                 let spr = !ads
                     && !rel
-                    && host
-                        .entity(event.entity_id)
-                        .and_then(|e| e.velocity(host))
-                        .is_some_and(|[vx, _, vz]| vx * vx + vz * vz > 0.055);
+                    && (synced_sprint
+                        || estimate_remote_entity_sprinting(host, event.entity_id, now));
                 (rel, cyc, ads, spr)
             };
 
+            if aiming_ads {
+                return Some(ArmPose::CrossbowHold);
+            }
             if reloading {
                 return POSE_RELOAD.get().copied().map(ArmPose::Custom);
             }
             if lever_cycling {
                 return POSE_LEVER_CYCLE.get().copied().map(ArmPose::Custom);
-            }
-            if aiming_ads {
-                return Some(ArmPose::CrossbowHold);
             }
             if sprinting {
                 return POSE_SPRINT_CARRY.get().copied().map(ArmPose::Custom);
@@ -1590,48 +1658,23 @@ impl Hooks for Mod {
     }
 
     fn arm_pose_transform(&self, _: &dyn ClientHost, event: &mut ArmPoseTransformEvent<'_>) {
-        let left_handed = event.humanoid.main_arm_left;
-        let base_swing = if left_handed {
-            event.angles.left[0]
-        } else {
-            event.angles.right[0]
-        };
-        let stride = (base_swing * 0.14).clamp(-0.10, 0.10);
-        let t = (CLIENT_TICKS.load(Ordering::Relaxed) as f32) * 0.05;
-
-        let (main_rh, support_rh) = if POSE_RELOAD.get().copied() == Some(event.pose) {
-            let thumb = (t * 12.0).sin();
-            (
-                [-1.06 + 0.15 * thumb, -0.44 - 0.08 * thumb, -0.18],
-                [-1.14 + stride * 0.4, 0.58, -0.16],
-            )
+        let kind = if POSE_RELOAD.get().copied() == Some(event.pose) {
+            ThirdPersonPoseKind::Reload
         } else if POSE_LEVER_CYCLE.get().copied() == Some(event.pose) {
-            let cycle = (t * 10.5).sin() * 0.5 + 0.5;
-            (
-                [-0.46 + 0.22 * cycle + stride * 0.5, -0.14, 0.12],
-                [-1.08 + stride * 0.5, 0.56, -0.10],
-            )
+            ThirdPersonPoseKind::LeverCycle
         } else if POSE_SPRINT_CARRY.get().copied() == Some(event.pose) {
-            (
-                [-0.92 + stride * 1.4, -0.36, 0.14],
-                [-1.20 + stride * 1.4, 0.68, -0.14],
-            )
+            ThirdPersonPoseKind::SprintCarry
         } else if POSE_HIP_READY.get().copied() == Some(event.pose) {
-            (
-                [-0.66 + stride, -0.16, 0.06],
-                [-1.00 + stride, 0.52, -0.08],
-            )
+            ThirdPersonPoseKind::HipReady
         } else {
             return;
         };
 
-        if left_handed {
-            event.angles.left = [main_rh[0], -main_rh[1], -main_rh[2]];
-            event.angles.right = [support_rh[0], -support_rh[1], -support_rh[2]];
-        } else {
-            event.angles.right = main_rh;
-            event.angles.left = support_rh;
-        }
+        let clock_secs = f32::from_bits(RENDER_CLOCK_SECS_BITS.load(Ordering::Relaxed));
+        let (right, left) =
+            compute_third_person_arm_angles(kind, event.humanoid.main_arm_left, clock_secs);
+        event.angles.right = right;
+        event.angles.left = left;
     }
 
     fn render_player_post(&self, _: &dyn ClientHost, event: &mut RenderPlayerPostEvent<'_>) {
@@ -1960,5 +2003,102 @@ impl Hooks for Mod {
 
     fn gui_render_post(&self, _: &dyn ClientHost, event: &mut GuiRenderPostEvent<'_>) {
         render_gui_post(event);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ThirdPersonPoseKind {
+    HipReady,
+    SprintCarry,
+    LeverCycle,
+    Reload,
+}
+
+/// Computes strictly finite `(right_arm, left_arm)` `[pitch, yaw, roll]` radians for Horizon's
+/// `arm_pose_transform` hook (where `event.angles` enters initialized to `[f32::NAN; 3]`).
+/// Calibrated against `display.thirdperson_*` (`rot=[68, 4, 0]`, `trans=[-0.4, 2.71, -1.06]`,
+/// `scale=0.55`) so the firing hand wraps the walnut wrist and the support hand cradles the
+/// forestock, chest-cradled barrel, or right-side King's loading gate without torso clipping.
+pub(crate) fn compute_third_person_arm_angles(
+    kind: ThirdPersonPoseKind,
+    left_handed: bool,
+    clock_secs: f32,
+) -> ([f32; 3], [f32; 3]) {
+    let t = if clock_secs.is_finite() {
+        clock_secs.rem_euclid(1_000.0)
+    } else {
+        0.0
+    };
+
+    let (main_rh, support_rh) = match kind {
+        ThirdPersonPoseKind::HipReady => ([-0.419, -0.559, -0.105], [-0.960, 0.646, 0.0]),
+        ThirdPersonPoseKind::SprintCarry => {
+            let bob = (t * 11.2).sin();
+            (
+                [-1.117 + 0.085 * bob, -1.292 + 0.035 * bob, 0.0],
+                [-0.855 + 0.085 * bob, 1.100 - 0.035 * bob, 0.0],
+            )
+        }
+        ThirdPersonPoseKind::LeverCycle => {
+            let throw = (t * 10.5).sin() * 0.5 + 0.5;
+            (
+                [-0.593 + 0.240 * throw, -0.489 + 0.060 * throw, -0.070],
+                [-0.995, 1.030, 0.0],
+            )
+        }
+        ThirdPersonPoseKind::Reload => {
+            let thumb = (t * 11.8).sin();
+            (
+                [-0.698, -0.663, -0.070],
+                [-1.065 + 0.140 * thumb, 0.681 + 0.100 * thumb, 0.0],
+            )
+        }
+    };
+
+    if left_handed {
+        (
+            [support_rh[0], -support_rh[1], -support_rh[2]],
+            [main_rh[0], -main_rh[1], -main_rh[2]],
+        )
+    } else {
+        (main_rh, support_rh)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn third_person_arm_poses_are_strictly_finite_and_mirror_symmetrically() {
+        let kinds = [
+            ThirdPersonPoseKind::HipReady,
+            ThirdPersonPoseKind::SprintCarry,
+            ThirdPersonPoseKind::LeverCycle,
+            ThirdPersonPoseKind::Reload,
+        ];
+        let clocks = [0.0_f32, 0.13, 1.75, -42.5, f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+
+        for kind in kinds {
+            for &clk in &clocks {
+                let (r_rh, l_rh) = compute_third_person_arm_angles(kind, false, clk);
+                let (r_lh, l_lh) = compute_third_person_arm_angles(kind, true, clk);
+
+                for c in r_rh.into_iter().chain(l_rh).chain(r_lh).chain(l_lh) {
+                    assert!(c.is_finite(), "{kind:?} at clock {clk} produced non-finite {c}");
+                }
+                // Main arm pitches forward (< -0.20 rad), never hanging straight down at 0.0.
+                assert!(r_rh[0] < -0.20, "{kind:?} right-handed main pitch too low: {}", r_rh[0]);
+                assert!(l_lh[0] < -0.20, "{kind:?} left-handed main pitch too low: {}", l_lh[0]);
+
+                // Exact X-mirror symmetry between right-handed and left-handed models.
+                assert!((l_lh[0] - r_rh[0]).abs() < 1e-6);
+                assert!((l_lh[1] + r_rh[1]).abs() < 1e-6);
+                assert!((l_lh[2] + r_rh[2]).abs() < 1e-6);
+                assert!((r_lh[0] - l_rh[0]).abs() < 1e-6);
+                assert!((r_lh[1] + l_rh[1]).abs() < 1e-6);
+                assert!((r_lh[2] + l_rh[2]).abs() < 1e-6);
+            }
+        }
     }
 }

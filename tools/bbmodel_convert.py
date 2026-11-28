@@ -198,13 +198,13 @@ def main() -> None:
         "elements": out_elements,
         "display": {
             "thirdperson_righthand": {
-                "rotation": [5.73, -17.19, 0],
-                "translation": [1.7, 0.92, -5.49],
+                "rotation": [68.0, 4.0, 0.0],
+                "translation": [-0.4, 2.71, -1.06],
                 "scale": [0.55, 0.55, 0.55],
             },
             "thirdperson_lefthand": {
-                "rotation": [5.73, 17.19, 0],
-                "translation": [-1.7, 0.92, -5.49],
+                "rotation": [68.0, 4.0, 0.0],
+                "translation": [-0.4, 2.71, -1.06],
                 "scale": [0.55, 0.55, 0.55],
             },
             "firstperson_righthand": {
