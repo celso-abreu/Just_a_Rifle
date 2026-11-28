@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Builds the static GitHub Pages download site (`docs/` or `_site/`) for Just a Rifle.
 
-Keeps the download portal 100% synchronized with `Cargo.toml`, `horizon-mod.toml`,
-`CHANGELOG.md`, real pixel-art textures, and CC0 `.ogg` audio previews. When `--hmod`
-is supplied in CI (`.github/workflows/pages.yml`), also bundles `downloads/just_a_rifle.hmod`
-and its `.sha256` checksum directly into the deployed Pages artifact.
+Keeps the download page synchronized with `Cargo.toml` and `horizon-mod.toml`. When
+`--hmod` is supplied in CI (`.github/workflows/pages.yml`), also bundles
+`downloads/just_a_rifle.hmod` and its `.sha256` checksum directly into the deployed
+Pages artifact.
 """
 
 from __future__ import annotations
@@ -30,36 +30,6 @@ def parse_toml_str(text: str, key: str) -> str:
     return m.group(1)
 
 
-def parse_changelog(md_text: str) -> list[dict[str, object]]:
-    sections: list[dict[str, object]] = []
-    pattern = re.compile(r"^##\s+`(v[0-9]+\.[0-9]+\.[0-9]+)`\s*(?:—|-)?\s*(.*)$", re.M)
-    matches = list(pattern.finditer(md_text))
-    for idx, match in enumerate(matches):
-        ver_tag = match.group(1)
-        subtitle = re.sub(r"`([^`]+)`", r"\1", match.group(2).strip())
-        start = match.end()
-        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(md_text)
-        body = md_text[start:end]
-
-        highlights: list[str] = []
-        for line in body.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("- "):
-                clean = re.sub(r"\*\*(.+?)\*\*", r"\1", stripped[2:])
-                clean = re.sub(r"`([^`]+)`", r"\1", clean)
-                if not clean.endswith(":"):
-                    highlights.append(clean)
-
-        sections.append(
-            {
-                "tag": ver_tag,
-                "title": subtitle,
-                "highlights": highlights[:8],
-            }
-        )
-    return sections
-
-
 def git_head_short() -> str:
     try:
         out = subprocess.check_output(
@@ -75,36 +45,13 @@ def git_head_short() -> str:
 
 def sync_static_assets(target_dir: Path) -> None:
     assets_dir = target_dir / "assets"
-    audio_dir = assets_dir / "audio"
     assets_dir.mkdir(parents=True, exist_ok=True)
-    audio_dir.mkdir(parents=True, exist_ok=True)
-
     shutil.copy2(ROOT / "icon.png", assets_dir / "icon.png")
-    shutil.copy2(
-        ROOT / "assets" / "just_a_rifle" / "textures" / "item" / "cartridge_44.png",
-        assets_dir / "cartridge_44.png",
-    )
-    shutil.copy2(
-        ROOT / "assets" / "just_a_rifle" / "textures" / "item" / "bullet.png",
-        assets_dir / "bullet.png",
-    )
-
-    for ogg_name in (
-        "winchester_fire.ogg",
-        "winchester_lever.ogg",
-        "winchester_bullet_whiz_1.ogg",
-    ):
-        shutil.copy2(
-            ROOT / "assets" / "just_a_rifle" / "sounds" / ogg_name,
-            audio_dir / ogg_name,
-        )
 
 
 def build_metadata(hmod_path: Path | None, include_timestamp: bool) -> dict[str, object]:
     cargo_txt = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
     hmod_txt = (ROOT / "horizon-mod.toml").read_text(encoding="utf-8")
-    changelog_txt = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    settings_txt = (ROOT / "src" / "settings.rs").read_text(encoding="utf-8")
 
     version = parse_toml_str(cargo_txt, "version")
     mod_id = parse_toml_str(hmod_txt, "id")
@@ -113,13 +60,6 @@ def build_metadata(hmod_path: Path | None, include_timestamp: bool) -> dict[str,
     if not sdk_match:
         raise ValueError("Missing sdk commit in Cargo.toml")
     sdk_commit = sdk_match.group(1)
-
-    adv_count = len(list((ROOT / "data" / mod_id / "advancement").rglob("*.json")))
-    ogg_count = len(list((ROOT / "assets" / mod_id / "sounds").glob("*.ogg")))
-    lang_count = len(list((ROOT / "assets" / mod_id / "lang").glob("*.json")))
-    setting_count = len(
-        re.findall(r'const\s+KEY_[A-Z0-9_]+\s*:\s*&str\s*=\s*"[^"]+"', settings_txt)
-    )
 
     tag = f"v{version}"
     hmod_filename = f"{mod_id}.hmod"
@@ -157,20 +97,8 @@ def build_metadata(hmod_path: Path | None, include_timestamp: bool) -> dict[str,
         "release_tagged_url": f"https://github.com/{REPO_SLUG}/releases/download/{tag}/{hmod_filename}",
         "releases_page_url": f"https://github.com/{REPO_SLUG}/releases",
         "repo_url": f"https://github.com/{REPO_SLUG}",
-        "issues_url": f"https://github.com/{REPO_SLUG}/issues",
         "hmod_size_bytes": size_bytes,
         "hmod_sha256": sha256_hex,
-        "stats": {
-            "base_damage": 14.0,
-            "headshot_damage": 21.0,
-            "muzzle_velocity_mps": 300,
-            "magazine_capacity": 8,
-            "advancements": adv_count,
-            "config_options": setting_count,
-            "sound_assets": ogg_count,
-            "locales": lang_count,
-        },
-        "changelog": parse_changelog(changelog_txt),
     }
 
 
