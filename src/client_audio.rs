@@ -20,13 +20,22 @@ use crate::world_fx::spawn_spent_casing_from_remote_actor;
 use crate::{
     client_anim, RifleAcousticSync, RifleSkinSync, RifleSync, RifleThirdPersonSync, AIMING,
     CLIENT_RELOADING, CLIENT_TICKS, HEADSHOT_HITMARKER, HITMARKER_TIMER_BITS, LOCAL_ENTITY_ID,
-    PENDING_AUTO_RELOAD, TOGGLE_AIM_LATCH,
+    PENDING_AUTO_RELOAD, SERVER_LOCAL_SPRINT_UNTIL_TICK, TOGGLE_AIM_LATCH,
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct RemoteTpState {
     pub(crate) state: i32,
     pub(crate) set_tick: u64,
+    pub(crate) sprint_until_tick: u64,
+}
+
+#[derive(Clone, Copy)]
+struct RemoteMotionSample {
+    x: f64,
+    z: f64,
+    tick: u64,
+    fast: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,6 +46,8 @@ pub(crate) enum ActionSoundTag {
 }
 
 pub(crate) static REMOTE_TP_STATES: Mutex<BTreeMap<u32, RemoteTpState>> =
+    Mutex::new(BTreeMap::new());
+static REMOTE_MOTION_SAMPLES: Mutex<BTreeMap<u32, RemoteMotionSample>> =
     Mutex::new(BTreeMap::new());
 static ACTIVE_ACTION_SOUND: Mutex<Option<(ActionSoundTag, SoundRef)>> = Mutex::new(None);
 static REMOTE_ACTION_SOUNDS: Mutex<BTreeMap<u32, SoundRef>> = Mutex::new(BTreeMap::new());
@@ -115,7 +126,11 @@ pub(crate) fn prune_remote_client_tables(host: &dyn ClientHost, now: u64) {
     REMOTE_TP_STATES
         .lock()
         .unwrap()
-        .retain(|_, v| now.saturating_sub(v.set_tick) <= 120);
+        .retain(|_, v| now.saturating_sub(v.set_tick) <= 120 || now < v.sprint_until_tick);
+    REMOTE_MOTION_SAMPLES
+        .lock()
+        .unwrap()
+        .retain(|_, s| now.saturating_sub(s.tick) <= 40);
 
     let dead_remotes: Vec<SoundRef> = {
         let mut map = REMOTE_ACTION_SOUNDS.lock().unwrap();
@@ -408,6 +423,60 @@ fn replace_remote_action_sound(host: &dyn ClientHost, eid: u32, next: Option<Sou
     }
 }
 
+/// Fallback horizontal speed estimator (`> 0.248` blocks/tick = `~4.96 m/s`, above walk `4.32 m/s`)
+/// using `entity.position(host)` (`Side: both`) when `entity.velocity(host)` is zero on remote
+/// entities or before a `RIFLE_TP_SYNC` sprint packet has been observed.
+pub(crate) fn estimate_remote_entity_sprinting(host: &dyn ClientHost, eid: u32, now: u64) -> bool {
+    let Some(pos) = host.entity(eid).and_then(|e| e.position(host)) else {
+        return false;
+    };
+    let mut map = REMOTE_MOTION_SAMPLES.lock().unwrap();
+    if let Some(prev) = map.get_mut(&eid) {
+        let dt = now.saturating_sub(prev.tick);
+        if dt == 0 {
+            return prev.fast;
+        }
+        let dx = pos[0] - prev.x;
+        let dz = pos[2] - prev.z;
+        let horiz_per_tick = if dt <= 8 {
+            (dx * dx + dz * dz).sqrt() / (dt as f64)
+        } else {
+            0.0
+        };
+        // Hysteresis prevents flicker around the walk/sprint boundary (`0.216` vs `0.281` bpt).
+        let fast = if prev.fast {
+            horiz_per_tick > 0.228 && horiz_per_tick < 2.5
+        } else {
+            horiz_per_tick > 0.248 && horiz_per_tick < 2.5
+        };
+        *prev = RemoteMotionSample {
+            x: pos[0],
+            z: pos[2],
+            tick: now,
+            fast,
+        };
+        return fast;
+    }
+    if map.len() >= 64 {
+        map.retain(|_, s| now.saturating_sub(s.tick) <= 40);
+    }
+    map.insert(
+        eid,
+        RemoteMotionSample {
+            x: pos[0],
+            z: pos[2],
+            tick: now,
+            fast: false,
+        },
+    );
+    false
+}
+
+pub(crate) fn clear_remote_pose_tables() {
+    REMOTE_TP_STATES.lock().unwrap().clear();
+    REMOTE_MOTION_SAMPLES.lock().unwrap().clear();
+}
+
 pub(crate) fn on_rifle_tp_sync(
     value: RifleThirdPersonSync,
     cx: &mut dyn IPayloadContext,
@@ -418,35 +487,72 @@ pub(crate) fn on_rifle_tp_sync(
     let eid = value.entity_id.0 as u32;
     let now = CLIENT_TICKS.load(Ordering::Relaxed);
     let cue = value.state.0;
+    let local_eid = LOCAL_ENTITY_ID.load(Ordering::Relaxed);
+
+    if cue == TP_STATE_SPRINT_START || cue == TP_STATE_SPRINT_STOP {
+        let sprint_until = if cue == TP_STATE_SPRINT_START {
+            now + 28
+        } else {
+            0
+        };
+        if local_eid != 0 && eid == local_eid {
+            SERVER_LOCAL_SPRINT_UNTIL_TICK.store(sprint_until, Ordering::Relaxed);
+            return Ok(());
+        }
+        let mut map = REMOTE_TP_STATES.lock().unwrap();
+        if sprint_until > 0 {
+            if map.len() >= 64 && !map.contains_key(&eid) {
+                map.retain(|_, v| {
+                    now.saturating_sub(v.set_tick) <= 120 || now < v.sprint_until_tick
+                });
+            }
+            let entry = map.entry(eid).or_default();
+            entry.sprint_until_tick = sprint_until;
+        } else if let Some(entry) = map.get_mut(&eid) {
+            entry.sprint_until_tick = 0;
+            if entry.state == TP_STATE_IDLE || now.saturating_sub(entry.set_tick) > 120 {
+                map.remove(&eid);
+            }
+        }
+        return Ok(());
+    }
 
     // 1. Update 3rd-person remote pose table (`TP_CUE_DRY_CLICK` is audio-only, preserving pose).
     if cue != TP_CUE_DRY_CLICK {
         let mut map = REMOTE_TP_STATES.lock().unwrap();
         match cue {
             TP_STATE_IDLE | TP_CUE_RELOAD_END_NORM | TP_CUE_LAST_SHOT_EJECT => {
-                map.remove(&eid);
+                if let Some(entry) = map.get_mut(&eid) {
+                    entry.state = TP_STATE_IDLE;
+                    if now >= entry.sprint_until_tick {
+                        map.remove(&eid);
+                    }
+                }
             }
             TP_STATE_RELOADING | TP_CUE_RELOAD_INSERT => {
-                if map.len() >= 64 {
-                    map.retain(|_, v| now.saturating_sub(v.set_tick) <= 120);
+                if map.len() >= 64 && !map.contains_key(&eid) {
+                    map.retain(|_, v| {
+                        now.saturating_sub(v.set_tick) <= 120 || now < v.sprint_until_tick
+                    });
                 }
-                map.insert(
-                    eid,
-                    RemoteTpState {
-                        state: TP_STATE_RELOADING,
-                        set_tick: now,
-                    },
-                );
+                let entry = map.entry(eid).or_default();
+                entry.state = TP_STATE_RELOADING;
+                entry.set_tick = now;
+                entry.sprint_until_tick = 0;
             }
             TP_STATE_LEVER_CYCLE | TP_CUE_EMPTY_CHAMBER_LEVER => {
-                if map.len() >= 64 {
-                    map.retain(|_, v| now.saturating_sub(v.set_tick) <= 120);
+                if map.len() >= 64 && !map.contains_key(&eid) {
+                    map.retain(|_, v| {
+                        now.saturating_sub(v.set_tick) <= 120 || now < v.sprint_until_tick
+                    });
                 }
+                let prev_sprint = map.get(&eid).map_or(0, |e| e.sprint_until_tick);
                 map.insert(
                     eid,
                     RemoteTpState {
                         state: TP_STATE_LEVER_CYCLE,
                         set_tick: now,
+                        sprint_until_tick: prev_sprint,
                     },
                 );
             }
@@ -455,7 +561,7 @@ pub(crate) fn on_rifle_tp_sync(
     }
 
     // 2. Emit 3D Mono positional foley & spent brass casings for nearby remote players (`eid != local_eid`).
-    if eid == LOCAL_ENTITY_ID.load(Ordering::Relaxed) {
+    if eid == local_eid {
         return Ok(());
     }
     let Ok(host) = cx.client_host() else {

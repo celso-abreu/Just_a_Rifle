@@ -30,6 +30,27 @@
                     {
                       "when": ["thirdperson_lefthand", "firstperson_lefthand"],
                       "model": { "type": "minecraft:empty" }
+                    },
+                    {
+                      "when": "thirdperson_righthand",
+                      "model": {
+                        "type": "minecraft:condition",
+                        "property": "minecraft:using_item",
+                        "on_true": {
+                          "type": "minecraft:model",
+                          "model": "just_a_rifle:item/winchester_1873",
+                          "transformation": [
+                            0.972306, 0.061745, -0.225409, 0.054249,
+                            0.171756, 0.465299, 0.86833, -0.478325,
+                            0.158498, -0.882997, 0.441808, 1.011459,
+                            0.0, 0.0, 0.0, 1.0
+                          ]
+                        },
+                        "on_false": {
+                          "type": "minecraft:model",
+                          "model": "just_a_rifle:item/winchester_1873"
+                        }
+                      }
                     }
                   ],
                   "fallback": {
@@ -47,6 +68,27 @@
                     {
                       "when": ["thirdperson_righthand", "firstperson_righthand"],
                       "model": { "type": "minecraft:empty" }
+                    },
+                    {
+                      "when": "thirdperson_lefthand",
+                      "model": {
+                        "type": "minecraft:condition",
+                        "property": "minecraft:using_item",
+                        "on_true": {
+                          "type": "minecraft:model",
+                          "model": "just_a_rifle:item/winchester_1873",
+                          "transformation": [
+                            0.972306, -0.061745, 0.225409, -0.026554,
+                            -0.171756, 0.465299, 0.86833, -0.306568,
+                            -0.158498, -0.882997, 0.441808, 1.169957,
+                            0.0, 0.0, 0.0, 1.0
+                          ]
+                        },
+                        "on_false": {
+                          "type": "minecraft:model",
+                          "model": "just_a_rifle:item/winchester_1873"
+                        }
+                      }
                     }
                   ],
                   "fallback": {

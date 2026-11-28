@@ -31,6 +31,15 @@ static RELOAD_SESSIONS: Mutex<BTreeMap<u128, ReloadSession>> = Mutex::new(BTreeM
 static ACTIVE_BULLETS: Mutex<Vec<ActiveBullet>> = Mutex::new(Vec::new());
 static BARREL_HEAT: Mutex<BTreeMap<u128, BarrelHeatState>> = Mutex::new(BTreeMap::new());
 static PENDING_BUTTON_RELEASES: Mutex<Vec<PendingButtonRelease>> = Mutex::new(Vec::new());
+static PLAYER_SPRINT_SYNC: Mutex<BTreeMap<u128, PlayerSprintSyncState>> =
+    Mutex::new(BTreeMap::new());
+
+#[derive(Clone, Copy)]
+struct PlayerSprintSyncState {
+    sprinting: bool,
+    last_step_tick: u64,
+    last_broadcast_tick: u64,
+}
 
 #[derive(Clone)]
 struct PendingButtonRelease {
@@ -54,6 +63,7 @@ pub(crate) fn reset_server_state() {
     ACTIVE_BULLETS.lock().unwrap().clear();
     BARREL_HEAT.lock().unwrap().clear();
     PENDING_BUTTON_RELEASES.lock().unwrap().clear();
+    PLAYER_SPRINT_SYNC.lock().unwrap().clear();
 }
 
 pub(crate) fn schedule_stone_button_release(dimension: &str, pos: [i32; 3], release_tick: u64) {
@@ -116,6 +126,10 @@ pub(crate) fn prune_stale_server_maps(now: u64) {
         .lock()
         .unwrap()
         .retain(|_, &mut (_, seen_tick)| now.saturating_sub(seen_tick) <= 100);
+    PLAYER_SPRINT_SYNC
+        .lock()
+        .unwrap()
+        .retain(|_, st| st.sprinting || now.saturating_sub(st.last_step_tick) <= 200);
 }
 
 pub(crate) fn add_shot_barrel_heat(current_heat: f32) -> f32 {
@@ -478,6 +492,16 @@ pub(crate) fn on_rifle_input(
 ) -> Result<(), String> {
     let player = cx.player().map_err(|e| format!("{e:?}"))?;
     let host = cx.server_host().map_err(|e| format!("{e:?}"))?;
+    {
+        let mut sync_map = PLAYER_SPRINT_SYNC.lock().unwrap();
+        if sync_map.len() < 128 {
+            sync_map.entry(player.uuid()).or_insert(PlayerSprintSyncState {
+                sprinting: false,
+                last_step_tick: 0,
+                last_broadcast_tick: 0,
+            });
+        }
+    }
     match value.action.0 {
         ACTION_FIRE => {
             if let Some(smoke) = SMOKE_KEY.get().copied() {
@@ -518,6 +542,15 @@ fn send_sync(host: &mut dyn ServerHost, player: mod_api::PlayerRef, kind: i32, r
 }
 
 fn broadcast_tp_state(host: &mut dyn ServerHost, actor: mod_api::PlayerRef, state: i32) {
+    broadcast_tp_state_ext(host, actor, state, false);
+}
+
+fn broadcast_tp_state_ext(
+    host: &mut dyn ServerHost,
+    actor: mod_api::PlayerRef,
+    state: i32,
+    include_self: bool,
+) {
     let Some(chan) = RIFLE_TP_SYNC.get() else {
         return;
     };
@@ -536,7 +569,11 @@ fn broadcast_tp_state(host: &mut dyn ServerHost, actor: mod_api::PlayerRef, stat
         state: VarInt(state),
     };
     for p in players {
+        if !include_self && p == actor {
+            continue;
+        }
         if p == actor {
+            let _ = chan.send(host, p, &payload);
             continue;
         }
         if let Some(ppos) = p.entity().position(host) {
@@ -545,6 +582,91 @@ fn broadcast_tp_state(host: &mut dyn ServerHost, actor: mod_api::PlayerRef, stat
             let dz = ppos[2] - actor_pos[2];
             if dx * dx + dy * dy + dz * dz <= TP_BROADCAST_RADIUS_SQ {
                 let _ = chan.send(host, p, &payload);
+            }
+        }
+    }
+}
+
+/// Synchronizes authoritative server-side `entity.is_sprinting(host)` transitions (plus a lightweight
+/// 1 Hz keep-alive while actively sprinting) to both the local rifle holder and nearby observers so
+/// 3rd-person `POSE_SPRINT_CARRY` reflects latched sprint, double-tap-`W`, and remote players.
+pub(crate) fn tick_player_sprints(host: &mut dyn ServerHost, now: u64) {
+    let mut candidate_players: Vec<mod_api::PlayerRef> = Vec::new();
+    for dim in [DEFAULT_DIMENSION, "minecraft:the_nether", "minecraft:the_end"] {
+        let Some(level) = host.level(dim) else {
+            continue;
+        };
+        if !level.in_place(host) {
+            continue;
+        }
+        if let Some(players) = level.online_players(host) {
+            candidate_players.extend(players);
+        }
+    }
+
+    let known_uuids: Vec<u128> = PLAYER_SPRINT_SYNC.lock().unwrap().keys().copied().collect();
+    for uuid in known_uuids {
+        let Some(ent) = host.entity_by_uuid(EntityUuid(uuid)) else {
+            continue;
+        };
+        if !ent.level(host).is_some_and(|lvl| lvl.in_place(host)) {
+            continue;
+        }
+        if let Some(p) = host.player(uuid)
+            && !candidate_players.contains(&p)
+        {
+            candidate_players.push(p);
+        }
+    }
+
+    for player in candidate_players {
+        let uuid = player.uuid();
+        let prev = {
+            let map = PLAYER_SPRINT_SYNC.lock().unwrap();
+            map.get(&uuid).copied()
+        };
+        if prev.is_some_and(|st| st.last_step_tick >= now) {
+            continue;
+        }
+
+        let holding = held_rifle(host, player).is_some();
+        let sprinting = holding && player.entity().is_sprinting(host).unwrap_or(false);
+        let was_sprinting = prev.is_some_and(|st| st.sprinting);
+        let heartbeat_due = sprinting
+            && prev.is_none_or(|st| now.saturating_sub(st.last_broadcast_tick) >= 20);
+
+        if sprinting != was_sprinting || heartbeat_due {
+            broadcast_tp_state_ext(
+                host,
+                player,
+                if sprinting {
+                    TP_STATE_SPRINT_START
+                } else {
+                    TP_STATE_SPRINT_STOP
+                },
+                true,
+            );
+            PLAYER_SPRINT_SYNC.lock().unwrap().insert(
+                uuid,
+                PlayerSprintSyncState {
+                    sprinting,
+                    last_step_tick: now,
+                    last_broadcast_tick: now,
+                },
+            );
+        } else if holding || prev.is_some() {
+            let mut map = PLAYER_SPRINT_SYNC.lock().unwrap();
+            if holding {
+                map.insert(
+                    uuid,
+                    PlayerSprintSyncState {
+                        sprinting,
+                        last_step_tick: now,
+                        last_broadcast_tick: prev.map_or(0, |st| st.last_broadcast_tick),
+                    },
+                );
+            } else {
+                map.remove(&uuid);
             }
         }
     }
