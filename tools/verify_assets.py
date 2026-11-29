@@ -125,6 +125,8 @@ def main() -> None:
 
     comm_docs = ROOT / "community" / "docs"
     pages_info_path = comm_docs / "build-info.json"
+    catalog_path = comm_docs / "catalog.json"
+    mod_json_path = comm_docs / "mods" / MOD_ID / "mod.json"
     index_html_path = comm_docs / "index.html"
     comm_readme_path = ROOT / "community" / "README.md"
     assert comm_readme_path.is_file(), "Missing community/README.md"
@@ -134,6 +136,16 @@ def main() -> None:
     assert index_html_path.is_file(), "Missing community/docs/index.html"
     assert pages_info_path.is_file(), (
         "Missing community/docs/build-info.json (run tools/build_community.py --sync-template)"
+    )
+    assert catalog_path.is_file(), "Missing community/docs/catalog.json"
+    assert mod_json_path.is_file(), f"Missing community/docs/mods/{MOD_ID}/mod.json"
+    catalog_data = json.loads(catalog_path.read_text(encoding="utf-8"))
+    mod_json_data = json.loads(mod_json_path.read_text(encoding="utf-8"))
+    assert mod_json_data.get("version") == ver and mod_json_data.get("sdk_commit") == sdk_sha, (
+        "community/docs/mods/just_a_rifle/mod.json version or sdk_commit mismatch"
+    )
+    assert any(m.get("id") == MOD_ID and m.get("version") == ver for m in catalog_data.get("mods", [])), (
+        "community/docs/catalog.json missing current just_a_rifle version"
     )
     pages_info = json.loads(pages_info_path.read_text())
     assert pages_info.get("version") == ver, (

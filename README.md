@@ -23,7 +23,7 @@
    - `tools/semver_release.py` calcula a próxima versão SemVer (`MAJOR.MINOR.PATCH`) e sincroniza manifestos, `CHANGELOG.md` e o template `community/`;
    - `tools/verify_assets.py` audita manifestos, licença, JSONs, áudios `48 kHz`, PNGs e a trava anti-vazamento do pacote de comunidade;
    - `cargo horizon-mod build --wasm` + `cargo horizon-mod check` + `cargo test --lib` geram e validam `just_a_rifle.hmod`;
-   - Se `COMMUNITY_REPO_TOKEN` estiver configurado nos Secrets deste repositório, o workflow publica automaticamente o site atualizado + `CHANGELOG.md` + a **GitHub Release `vX.Y.Z`** (`just_a_rifle.hmod` + `.sha256`) lá no repositório público definido na variável `COMMUNITY_REPO` (padrão: `celso-abreu/Just_a_Rifle-Community`).
+   - Se `COMMUNITY_REPO_TOKEN` estiver configurado nos Secrets deste repositório, o workflow mescla de forma **não-destrutiva** apenas `docs/mods/just_a_rifle/` no catálogo multi-mod configurado em `COMMUNITY_REPO` (padrão: `celso-abreu/horizon-mods`), reconstrói o `docs/catalog.json` preservando todos os outros mods e publica a **GitHub Release `just_a_rifle-vX.Y.Z`** (`just_a_rifle.hmod` + `.sha256`).
 
 ---
 

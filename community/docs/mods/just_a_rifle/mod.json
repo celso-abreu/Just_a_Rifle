@@ -1,0 +1,191 @@
+{
+  "id": "just_a_rifle",
+  "slug": "just-a-rifle",
+  "name": "Just a Rifle",
+  "version": "0.12.0",
+  "tag": "v0.12.0",
+  "release_tag": "just_a_rifle-v0.12.0",
+  "runtime": "wasm",
+  "runtime_label": "WASM .hmod",
+  "side": "both",
+  "api": "0.2",
+  "capabilities": [
+    "registries"
+  ],
+  "minecraft_version": "26.3",
+  "minecraft_target": "Java Edition 26.3 (Horizon)",
+  "sdk_commit": "f1bb66f353cf67f2aa4665293fc75c8d91186fc7",
+  "sdk_short": "f1bb66f",
+  "authors": [
+    "celso-abreu"
+  ],
+  "license": "All Rights Reserved",
+  "featured": true,
+  "updated_at": "2026-11-22",
+  "git_sha": null,
+  "icon_url": "./mods/just_a_rifle/icon.png",
+  "changelog_url": "./mods/just_a_rifle/CHANGELOG.md",
+  "sound_credits_url": "./mods/just_a_rifle/SOUND-CREDITS.md",
+  "hmod_filename": "just_a_rifle.hmod",
+  "hmod_size_bytes": null,
+  "hmod_sha256": null,
+  "download_url": "https://github.com/celso-abreu/horizon-mods/releases/download/just_a_rifle-v0.12.0/just_a_rifle.hmod",
+  "releases_page_url": "https://github.com/celso-abreu/horizon-mods/releases",
+  "issues_url": "https://github.com/celso-abreu/horizon-mods/issues",
+  "repo": "celso-abreu/horizon-mods",
+  "repo_url": "https://github.com/celso-abreu/horizon-mods",
+  "categories": [
+    "combat",
+    "cavalry",
+    "audio",
+    "world",
+    "storage"
+  ],
+  "tags": [
+    "winchester-1873",
+    ".44-40",
+    "lever-action",
+    "3d-audio",
+    "cavalry",
+    "ballistics",
+    "wasm"
+  ],
+  "i18n": {
+    "pt": {
+      "tagline": "Uma única carabina de alavanca Winchester 1873 (.44-40 WCF) meticulosamente construída para o Horizon — leve, sem gunpacks inchados e 100% WebAssembly.",
+      "summary_points": [
+        {
+          "title": "Rig 3D Articulado & Cinemática de Molas",
+          "body": "Alavanca, cão, gatilho, janela lateral King's (loading gate), cartucho .44-40 visível e ejeção física de estojos de latão em 1ª e 3ª pessoa (F5 e multiplayer), com braços adaptados automaticamente para skins wide e slim."
+        },
+        {
+          "title": "Balística .44-40 & Mundo Reativo",
+          "body": "Projéteis a 300 m/s com headshots 1.5× (14 base / 21 crítico via ray-AABB sub-tick), perfuração de folhagem/vidraça/teia, ricochetes rasantes com faíscas, alavancas, botões, lanternas pendentes, velas, sinos, TNT e aquecimento do cano com têmpera na água."
+        },
+        {
+          "title": "Cavalaria & Alforjes de Carga",
+          "body": "Coldre de sela 3D (tecla G ou Agachar + Botão Direito) em cavalos, mulas, burros e camelos selados, reabastecimento direto dos baús de mulas/lhamas próximas ao apertar R e cadência de galope em sela."
+        },
+        {
+          "title": "Acústica Espacial 3D (48 kHz CC0)",
+          "body": "Estalo supersônico N-wave, whiz Doppler na passagem próxima, ecos dinâmicos de caverna vs. vale com atraso real a 340 m/s e concussão interna configurável."
+        },
+        {
+          "title": "Exposição de Armaria & Configs",
+          "body": "Escala real em Molduras (~0.98 bloco), rack horizontal exclusivo nas 3 vagas das Estantes de Madeira, ponta do cano aparente em Vasos Decorados, 15 conquistas, loot em estruturas e 33 opções no menu Mods."
+        }
+      ],
+      "controls": [
+        {
+          "action": "Mirar na alça e massa (ADS)",
+          "keys": "Segurar Botão Direito"
+        },
+        {
+          "action": "Disparar .44-40 WCF",
+          "keys": "Botão Esquerdo"
+        },
+        {
+          "action": "Recarregar pela janela lateral",
+          "keys": "R (puxa também de mulas/lhamas com baú)"
+        },
+        {
+          "action": "Guardar / Sacar do Coldre da Sela",
+          "keys": "G ou Agachar + Botão Direito na montaria"
+        },
+        {
+          "action": "Inspecionar a carabina",
+          "keys": "I"
+        },
+        {
+          "action": "Bandoleira diagonal nas costas (3ª pessoa)",
+          "keys": "F (trocar para mão secundária)"
+        }
+      ],
+      "crafting_note": "Fabricada na bancada com barras de ferro, tábuas de carvalho, graveto e gancho de armadilha; cartuchos .44-40 usam pólvora, barra de cobre e pepita de ferro (também encontrados em minas abandonadas, postos pillager, mansões e templos)."
+    },
+    "en": {
+      "tagline": "A single finely crafted Winchester 1873 (.44-40 WCF) lever-action carbine for Horizon — zero gunpack bloat, pure sandboxed WebAssembly.",
+      "summary_points": [
+        {
+          "title": "Articulated 3D Rig & Second-Order Springs",
+          "body": "Animated lever, hammer, trigger, King's side loading gate, visible .44-40 cartridge, and 3D brass casing ejection across 1st-person, F5, and multiplayer with automatic wide/slim skin arms."
+        },
+        {
+          "title": ".44-40 Terminal Ballistics & Reactive World",
+          "body": "300 m/s projectiles with 1.5× sub-tick ray-AABB headshots (14 base / 21 crit), leaf/pane/cobweb perforation, shallow grazing ricochets, mechanical lever & button hits, hanging lanterns, candles, bells, TNT priming, and barrel heat water quenching."
+        },
+        {
+          "title": "3D Saddle Scabbards & Pack Resupply",
+          "body": "Stow or draw your rifle from a 3D leather saddle scabbard (G or Sneak + Right-Click) on saddled mounts, and resupply .44-40 rounds straight from nearby chested mules, donkeys, or llamas on R."
+        },
+        {
+          "title": "3D Spatial Acoustics (48 kHz CC0)",
+          "body": "Supersonic N-wave bullet cracks, closest-approach Doppler whizzes, sky-probed cave slapback vs. rolling valley echoes with 340 m/s arrival delay, and indoor blast concussion."
+        },
+        {
+          "title": "Armory Display, Loot & 33 Settings",
+          "body": "True carbine scale in Item Frames, exclusive 3-slot horizontal gun-rack on Wooden Shelves, subtle muzzle tip peeking out of Decorated Pots, 15 advancements, structure loot, and a 33-option Mod Config."
+        }
+      ],
+      "controls": [
+        {
+          "action": "Aim Down Sights (ADS)",
+          "keys": "Hold Right Click"
+        },
+        {
+          "action": "Fire .44-40 WCF round",
+          "keys": "Left Click"
+        },
+        {
+          "action": "Reload via side loading gate",
+          "keys": "R (also draws from nearby chested pack mounts)"
+        },
+        {
+          "action": "Stow / Draw from Saddle Scabbard",
+          "keys": "G or Sneak + Right-Click saddled mount"
+        },
+        {
+          "action": "Weapon Inspection",
+          "keys": "I"
+        },
+        {
+          "action": "Diagonal Back Sling (3rd-person)",
+          "keys": "F (swap to off-hand)"
+        }
+      ],
+      "crafting_note": "Crafted with iron ingots, oak planks, a stick, and a tripwire hook; .44-40 cartridges use gunpowder, a copper ingot, and an iron nugget (also found in mineshafts, outposts, mansions, dungeons, and desert pyramids)."
+    }
+  },
+  "versions": [
+    {
+      "version": "0.12.0",
+      "tag": "v0.12.0",
+      "release_tag": "just_a_rifle-v0.12.0",
+      "label": "Cavalaria & Alforjes: Coldre de Sela 3D, Recarga em Baús de Carga, Tiro Montado e 15ª Conquista",
+      "channel": "patch",
+      "date": "2026-11-22",
+      "notes_markdown": "### Novos Sistemas de Jogo (`src/cavalry.rs`, `src/server.rs`, `src/pose.rs`, `src/hud.rs`, `src/exploration.rs`, `src/lib.rs`)\n- **Coldre de Sela 3D (`just_a_rifle:saddle_scabbard`):** montarias seladas (**Cavalo, Mula, Burro, Camelo, Cavalo-Esqueleto e Cavalo-Zumbi**) agora comportam uma **Winchester 1873** presa diagonalmente ao flanco da sela em 3D (com o cão refletindo câmara armada vs. vazia e oscilando sutilmente conforme a passada do animal). Guarde, saque ou troque de rifle com a tecla **`[G]`** (remapeável em *Opções > Controles*) montado ou a pé (`<= 3,6 m`), ou com **Agachar + Clique Direito** a pé com a Winchester em mãos sem bloquear o inventário vanilla da montaria (`Agachar + Clique Direito` de mãos vazias continua abrindo a sela/baú normalmente). Preserva munição exata (`0..=8`), encantamentos e nome customizado entre salvamentos, caindo intacta no mundo caso a sela seja removida ou a montaria morra.\n- **Alforje de Munição (Recarga Direta de Animais de Carga):** quando os cartuchos `.44-40` acabam no inventário pessoal, apertar **`[R]`** montado ou ao lado (`<= 3,5` blocos) de uma **Mula, Burro, Lhama ou Lhama de Comerciante** com baú puxa cartuchos `.44-40` diretamente dos alforjes (via `ENTITY_ITEMS` + transação atômica `HostTransaction`) sem desmontar nem abrir tela de inventário, somando a reserva disponível ao contador do HUD e ao tooltip do rifle.\n- **Balística de Cavalaria & Cadência de Galope:** proteção em 3 camadas contra fogo amigo acidental na própria montaria (avanço do raio da boca do cano além da cabeça/pescoço da montaria quando a linha de visada está livre, passagem contínua em `Hooks::projectile_impact` preservando velocidade/perfuração/ricochete, e proteção de passageiros no mesmo Camelo), além de oscilação orgânica em 3 tempos sincronizada à velocidade do galope que estabiliza ao parar na sela ou focar na mira de ferro (**ADS**).\n- **Assustar Equinos Selvagens & 15ª Conquista (`Cavalaria da Fronteira` / `Rough Rider`):** disparos secos assustam cavalos, burros e lhamas **não-domados** próximos (`<= 18` blocos, relincho + recuo/fuga da origem do estampido), enquanto montarias domadas e a montaria do atirador mantêm a calma; abater um monstro hostil com um disparo da Winchester montado em movimento desbloqueia a nova conquista **`just_a_rifle:rough_rider`**.",
+      "download_url": "https://github.com/celso-abreu/horizon-mods/releases/download/just_a_rifle-v0.12.0/just_a_rifle.hmod"
+    },
+    {
+      "version": "0.11.3",
+      "tag": "v0.11.3",
+      "release_tag": "just_a_rifle-v0.11.3",
+      "label": "Correção Definitiva de Botões, Alavancas, Perfuração, Ricochete & Headshots em Singleplayer",
+      "channel": "patch",
+      "date": "2026-11-22",
+      "notes_markdown": "### Correções & Ajustes (`src/server.rs`, `src/world_fx.rs`, `src/ballistics.rs`, `src/lib.rs`, `src/exploration.rs`)\n- **Botões (`*_button`) & Alavancas (`minecraft:lever`) de parede e livres:** corrigido o bug em que `entity.velocity(host)` retornava `Some([0.0, 0.0, 0.0])` durante `Hooks::projectile_impact` (quando o motor Horizon move projéteis `Thrown` para `removed`) e em que `tick_active_bullets` pulava o 1º tick de voo (`0 -> 15 m`); projéteis agora preservam `last_vel` / `last_rot`, casam diretamente por `event.projectile`, incluem o envelope 3D do cabo inclinado da alavanca e alinham a saída do cano à linha de mira (`eye.y - 0.02`).\n- **Singleplayer (`event.owner == 0`):** recuperado o `shooter_eid` real do jogador anfitrião no servidor integrado, destravando perfuração de folhas/vidraças/teias de aranha, ricochetes rasantes em pedra/metal, multiplicador `1.5×` de headshot, hitmarkers e conquistas balísticas em modo solo.",
+      "download_url": "https://github.com/celso-abreu/horizon-mods/releases/download/just_a_rifle-v0.11.3/just_a_rifle.hmod"
+    },
+    {
+      "version": "0.9.0",
+      "tag": "v0.9.0",
+      "release_tag": "just_a_rifle-v0.9.0",
+      "label": "Rebrand para *Just a Rifle*, Rig Articulado, Efeitos Físicos e Modularização",
+      "channel": "patch",
+      "date": null,
+      "notes_markdown": "### Identidade & Arquitetura\n- **Novo nome e namespace (`just_a_rifle`):** migração completa do manifesto (`horizon-mod.toml`), crate (`just-a-rifle`), pastas `assets/just_a_rifle/` e `data/just_a_rifle/`, canais de rede, aba criativa, legendas (`pt_br` / `en_us`), scripts `tools/` e pacote **`just_a_rifle.hmod`**, assumindo oficialmente a proposta casual de **arma única**.\n- **Horizon SDK `f1bb66f`:** atualizado para o SDK assinado `f1bb66f353cf67f2aa4665293fc75c8d91186fc7` (`Nightly 2026-11-22`).\n- **Código modularizado em `src/`:** o antigo `src/lib.rs` monolítico (~3.900 linhas) foi organizado em módulos dedicados (`constants.rs`, `skin.rs`, `arms.rs`, `pose.rs`, `world_fx.rs`, `server.rs` e `lib.rs`), acompanhados de testes unitários automatizados na CI (`cargo test --lib`) e verificação estática de assets (`tools/verify_assets.py`).\n\n### Modelo 3D Articulado, Braços & Animações\n- **8 modelos standalone (`models/special/`):** `winchester_body`, `winchester_lever`, `winchester_hammer`, `winchester_trigger`, `winchester_gate`, `winchester_cartridge`, `winchester_casing` e `bullet_hole`, todos gerados deterministicamente a partir do `models/winchester_1873.bbmodel`.\n- **Animação mecânica completa:** acionamento do gatilho, queda e re-engatilhamento do cão (`HAMMER_PIVOT_TEX`), ciclo de `+48°` da alavanca (`LEVER_PIVOT_TEX`), janela lateral King's loading gate (`-23°`) recebendo o cartucho `.44-40` em 3D tiro a tiro, e sequência de inspeção na tecla **`I`** (`3.4 s`).\n- **Skin real do jogador + braços `slim` (`3px`) / `wide` (`4px`):** decodificação pure-Rust da propriedade Base64 `textures` da Mojang (`UTF-16LE SHA-1`) com mangas externas 3D (`CubeDeformation(0.25)`), fallback determinístico para as 18 skins modernas do Horizon e mão esquerda envolvendo naturalmente o guarda-mão de nogueira (`guarda_mao_traseiro`).\n- **Bandoleira diagonal nas costas (`F`):** ao enviar o rifle para a mão secundária (`off-hand`), a arma fica atravessada a `44°` nas costas em 3ª pessoa (`HumanoidPart::Body`), adaptando a profundidade quando o jogador usa peitoral/élitros.\n- **Mira limpa em ADS:** oculta automaticamente a mira central (`minecraft:crosshair`) ao alinhar alça e massa de mira.\n\n### Efeitos de Mundo & Áudio CC0\n- **Ejeção em 2 estágios de cápsulas `.44-40` em 3D:** a cápsula deflagrada sobe primeiro pela janela superior da culatra (`trava_dorsal`, recortada pelas paredes do receptor) e faz handoff sem salto visual (`0 px`, compensado para qualquer FOV) para a física no mundo, quicando em blocos, lajes e escadas com tilintar metálico antes de repousar na horizontal.\n- **Marcas de tiro no terreno (`bullet_hole`):** até `96` decalques cutout iluminados pela luz do mundo (`Block` + `Sky`) aplicados na face exata do impacto com fragmentos do bloco atingido e fumaça, removidos automaticamente se o bloco for quebrado.\n- **Fumaça e clarão alinhados à `boca_cano`:** projeção exata da ponta do cano para o espaço do mundo em hipfire, ADS e `F5`.\n- **9 áudios `.ogg` CC0 (Domínio Público):** disparo mono `48 kHz`, impacto grave de culatra, alavanca, cão/clique seco, recarga (abertura, inserção por cartucho e fechamento), saque/bandoleira e inspeção, todos com legendas de acessibilidade em `pt_br` e `en_us`.",
+      "download_url": "https://github.com/celso-abreu/horizon-mods/releases/download/just_a_rifle-v0.9.0/just_a_rifle.hmod"
+    }
+  ]
+}

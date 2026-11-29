@@ -1,12 +1,21 @@
 name: Relatar Bug / Bug Report
-description: Relate um erro visual, sonoro, de física ou de gameplay no Just a Rifle.
+description: Relate um erro visual, sonoro, de física ou de gameplay em qualquer mod do catálogo Horizon Mods.
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: input
+    id: mod_name
+    attributes:
+      label: Nome do Mod
+      description: Em qual mod do catálogo o problema ocorreu?
+      placeholder: "Just a Rifle"
+      value: "Just a Rifle"
+    validations:
+      required: true
+  - type: input
     id: version
     attributes:
-      label: Versão do Mod (just_a_rifle.hmod)
+      label: Versão do Pacote (.hmod)
       description: Qual versão você está usando? (ex. v0.12.0)
       placeholder: "v0.12.0"
     validations:
