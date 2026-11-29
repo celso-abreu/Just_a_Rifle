@@ -13,7 +13,8 @@ use crate::server::rounds;
 use crate::settings::client_settings;
 use crate::{
     aim_progress, client_anim, holding_rifle_recently, AIMING, CARTRIDGE_KEY, CLIENT_RELOADING,
-    HEADSHOT_HITMARKER, HITMARKER_TIMER_BITS, LOCAL_RESERVE_AMMO, RIFLE_KEY,
+    HEADSHOT_HITMARKER, HITMARKER_TIMER_BITS, LOCAL_PACK_RESERVE_AMMO, LOCAL_RESERVE_AMMO,
+    RIFLE_KEY,
 };
 
 pub(crate) fn count_local_reserve_ammo(host: &dyn ClientHost) -> u32 {
@@ -41,6 +42,15 @@ pub(crate) fn count_local_reserve_ammo(host: &dyn ClientHost) -> u32 {
         total = total.saturating_add(off.count());
     }
     total
+}
+
+fn effective_reserve_ammo() -> u32 {
+    let personal = LOCAL_RESERVE_AMMO.load(Ordering::Relaxed);
+    if personal == u32::MAX {
+        u32::MAX
+    } else {
+        personal.saturating_add(LOCAL_PACK_RESERVE_AMMO.load(Ordering::Relaxed))
+    }
 }
 
 fn styled_text(mut text: Text, color_hex: &str, italic: bool) -> Text {
@@ -133,7 +143,7 @@ pub(crate) fn render_item_tooltip(host: &dyn ClientHost, event: &mut ItemTooltip
 
     if is_rifle {
         let loaded = rounds(event.stack);
-        let reserve = LOCAL_RESERVE_AMMO.load(Ordering::Relaxed);
+        let reserve = effective_reserve_ammo();
         let loaded_color = if loaded == 0 { "#FF6E59" } else { "#F2D56F" };
         let loaded_arg = styled_text(Text::literal(loaded.to_string()), loaded_color, false);
         let cap_arg = styled_text(Text::literal(TUBE_CAPACITY.to_string()), "#E6D6B8", false);
@@ -182,6 +192,17 @@ pub(crate) fn render_item_tooltip(host: &dyn ClientHost, event: &mut ItemTooltip
                         mod_key_component(host, INSPECT_MAPPING, "I"),
                         vanilla_key_component("key.swapOffhand"),
                     ],
+                ),
+                "#857E72",
+                false,
+            ),
+            u32::MAX,
+        ));
+        extra.push((
+            styled_text(
+                Text::translate(
+                    "tooltip.just_a_rifle.winchester.cavalry",
+                    vec![mod_key_component(host, SCABBARD_MAPPING, "G")],
                 ),
                 "#857E72",
                 false,
@@ -308,7 +329,7 @@ pub(crate) fn render_gui_post(event: &mut GuiRenderPostEvent<'_>) {
     let mag_tw = event.batch.text_width(&label);
 
     let show_res = cfg.hud_show_reserve;
-    let reserve = LOCAL_RESERVE_AMMO.load(Ordering::Relaxed);
+    let reserve = effective_reserve_ammo();
     let res_label = if show_res {
         if reserve == u32::MAX {
             "∞".to_string()

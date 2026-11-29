@@ -54,11 +54,17 @@ pub(crate) const SND_TNT_PRIMED: &str = "minecraft:entity.tnt.primed";
 pub(crate) const SND_WATER_SPLASH: &str = "minecraft:entity.fishing_bobber.splash";
 pub(crate) const SND_WATER_BUBBLES: &str = "minecraft:block.bubble_column.upwards_inside";
 pub(crate) const SND_LAVA_EXTINGUISH: &str = "minecraft:block.lava.extinguish";
+pub(crate) const SND_HORSE_SADDLE: &str = "minecraft:entity.horse.saddle";
+pub(crate) const SND_PACK_RUSTLE: &str = "minecraft:item.bundle.remove_one";
+pub(crate) const SND_HORSE_ANGRY: &str = "minecraft:entity.horse.angry";
+pub(crate) const SND_DONKEY_ANGRY: &str = "minecraft:entity.donkey.angry";
+pub(crate) const SND_LLAMA_ANGRY: &str = "minecraft:entity.llama.angry";
 pub(crate) const SND_HIT_CONFIRM_SUBTLE: &str = SND_IMPACT_FLESH;
 pub(crate) const SND_HIT_CONFIRM_CHIME: &str = "minecraft:block.note_block.bell";
 
 pub(crate) const RELOAD_MAPPING: &str = "reload";
 pub(crate) const INSPECT_MAPPING: &str = "inspect";
+pub(crate) const SCABBARD_MAPPING: &str = "scabbard";
 pub(crate) const ATTACK_MAPPING: &str = "key.attack";
 
 pub(crate) const INPUT_CHANNEL: &str = "just_a_rifle:rifle_input";
@@ -132,6 +138,7 @@ pub(crate) const TRIG_DEADEYE: &str = "just_a_rifle:deadeye_bullseye";
 pub(crate) const TRIG_SHERIFF: &str = "just_a_rifle:sheriff";
 pub(crate) const TRIG_LONG_SHOT: &str = "just_a_rifle:long_shot";
 pub(crate) const TRIG_BETWEEN_THE_EYES: &str = "just_a_rifle:between_the_eyes";
+pub(crate) const TRIG_ROUGH_RIDER: &str = "just_a_rifle:rough_rider";
 
 pub(crate) const ADV_BELL_MIN_DIST: f64 = 30.0;
 pub(crate) const ADV_DEADEYE_MIN_DIST: f64 = 50.0;
@@ -162,6 +169,7 @@ pub(crate) const ACTION_FIRE: i32 = 1;
 pub(crate) const ACTION_RELOAD: i32 = 2;
 pub(crate) const ACTION_RELOAD_CANCEL: i32 = 3;
 pub(crate) const ACTION_SKIN_REQUEST: i32 = 4;
+pub(crate) const ACTION_SCABBARD: i32 = 5;
 
 pub(crate) const SYNC_SHOT: i32 = 1;
 pub(crate) const SYNC_DRY_CLICK: i32 = 2;
@@ -173,6 +181,9 @@ pub(crate) const SYNC_RELOAD_ABORTED: i32 = 7;
 pub(crate) const SYNC_WET_MISFIRE: i32 = 8;
 pub(crate) const SYNC_HIT_CONFIRM: i32 = 9;
 pub(crate) const SYNC_HEADSHOT_CONFIRM: i32 = 10;
+pub(crate) const SYNC_CAVALRY_STATE: i32 = 11;
+pub(crate) const SYNC_SCABBARD_DRAWN: i32 = 12;
+pub(crate) const SYNC_SCABBARD_STOWED: i32 = 13;
 
 pub(crate) const TP_STATE_IDLE: i32 = 0;
 pub(crate) const TP_STATE_RELOADING: i32 = 1;
@@ -184,6 +195,9 @@ pub(crate) const TP_CUE_LAST_SHOT_EJECT: i32 = 6;
 pub(crate) const TP_CUE_EMPTY_CHAMBER_LEVER: i32 = 7;
 pub(crate) const TP_STATE_SPRINT_START: i32 = 8;
 pub(crate) const TP_STATE_SPRINT_STOP: i32 = 9;
+pub(crate) const TP_CUE_SCABBARD_COCKED: i32 = 20;
+pub(crate) const TP_CUE_SCABBARD_UNCOCKED: i32 = 21;
+pub(crate) const TP_CUE_SCABBARD_EMPTY: i32 = 22;
 pub(crate) const TP_BROADCAST_RADIUS_SQ: f64 = 96.0 * 96.0;
 
 /// Foliage/pane/cobweb perforation, grazing ricochets, mechanical switches & barrel heat.
@@ -255,9 +269,22 @@ pub(crate) const WATER_BULLET_STOP_SPEED: f64 = 0.18;
 pub(crate) const SPREAD_ADS_CROUCH: f32 = 0.04;
 pub(crate) const SPREAD_ADS_STAND: f32 = 0.06;
 pub(crate) const SPREAD_ADS_MOVING: f32 = 0.12;
+pub(crate) const SPREAD_ADS_GALLOP: f32 = 0.16;
 pub(crate) const SPREAD_HIP_CROUCH: f32 = 1.10;
 pub(crate) const SPREAD_HIP_STAND: f32 = 1.50;
 pub(crate) const SPREAD_HIP_MOVING: f32 = 2.20;
+pub(crate) const SPREAD_HIP_GALLOP: f32 = 3.25;
+
+/// Cavalry & Saddlebag Logistics parameters.
+pub(crate) const PACK_RELOAD_RANGE: f64 = 3.5;
+pub(crate) const SCABBARD_REACH_RANGE: f64 = 3.6;
+pub(crate) const CAVALRY_HALT_MAX_BPS: f32 = 0.35;
+pub(crate) const CAVALRY_FULL_GALLOP_BPS: f32 = 8.85;
+pub(crate) const ROUGH_RIDER_MIN_MOUNT_BPS: f32 = 1.25;
+pub(crate) const MOUNT_BORE_CLEARANCE_INFLATE: f64 = 0.32;
+pub(crate) const MOUNT_BORE_CLEARANCE_MAX_DIST: f64 = 2.85;
+pub(crate) const EQUINE_SPOOK_RADIUS: f64 = 18.0;
+pub(crate) const EQUINE_SPOOK_COOLDOWN_TICKS: u64 = 50;
 
 /// FOV multiplier at full ADS (`0.67` = ~1.5x iron-sight zoom).
 pub(crate) const AIM_FOV: f32 = 0.67;

@@ -8,6 +8,9 @@ use std::sync::Mutex;
 use mod_api::{ClientHost, IPayloadContext, LightLayer, SoundPlay, SoundRef, SoundSource};
 
 use crate::arms::invalidate_skin_sprite_cache;
+use crate::cavalry::{
+    apply_tp_scabbard_cue, unpack_cavalry_sync_payload, CLIENT_MOUNT_SPEED_CODE,
+};
 use crate::constants::*;
 use crate::exploration::distance_3d;
 use crate::pose::ActionAnim;
@@ -20,7 +23,8 @@ use crate::world_fx::spawn_spent_casing_from_remote_actor;
 use crate::{
     client_anim, RifleAcousticSync, RifleSkinSync, RifleSync, RifleThirdPersonSync, AIMING,
     CLIENT_RELOADING, CLIENT_TICKS, HEADSHOT_HITMARKER, HITMARKER_TIMER_BITS, LOCAL_ENTITY_ID,
-    PENDING_AUTO_RELOAD, SERVER_LOCAL_SPRINT_UNTIL_TICK, TOGGLE_AIM_LATCH,
+    LOCAL_PACK_RESERVE_AMMO, PENDING_AUTO_RELOAD, SERVER_LOCAL_SPRINT_UNTIL_TICK,
+    TOGGLE_AIM_LATCH,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -273,7 +277,53 @@ pub(crate) fn on_rifle_sync(value: RifleSync, cx: &mut dyn IPayloadContext) -> R
         return Ok(());
     }
 
+    if value.kind.0 == SYNC_CAVALRY_STATE {
+        let packed = value.rounds.0;
+        let speed_code = if packed > 0 { (packed & 0xFF) as u32 } else { 0 };
+        let (_, _, pack_reserve) = unpack_cavalry_sync_payload(packed);
+        CLIENT_MOUNT_SPEED_CODE.store(speed_code, Ordering::Relaxed);
+        LOCAL_PACK_RESERVE_AMMO.store(pack_reserve, Ordering::Relaxed);
+        return Ok(());
+    }
+
+    if value.kind.0 == SYNC_SCABBARD_STOWED {
+        CLIENT_RELOADING.store(false, Ordering::Relaxed);
+        AIMING.store(false, Ordering::Relaxed);
+        TOGGLE_AIM_LATCH.store(false, Ordering::Relaxed);
+        if let Ok(host) = cx.client_host() {
+            cancel_action_sound(host, None, 2);
+            let _ = play_local_foley_channel(host, SoundChannel::Handling, SND_SLING, 0.80, 1.0);
+        }
+        return Ok(());
+    }
+
     let rounds_now = (value.rounds.0.max(0) as u32).min(TUBE_CAPACITY);
+    if value.kind.0 == SYNC_SCABBARD_DRAWN {
+        CLIENT_RELOADING.store(false, Ordering::Relaxed);
+        let play_swap_draw = {
+            let mut anim = client_anim().lock().unwrap();
+            anim.known_rounds = rounds_now;
+            anim.hammer_uncocked = rounds_now == 0;
+            if anim.was_holding {
+                anim.action = ActionAnim::Draw { elapsed: 0.0 };
+                true
+            } else {
+                false
+            }
+        };
+        if play_swap_draw && let Ok(host) = cx.client_host() {
+            play_tracked_action_sound(
+                host,
+                ActionSoundTag::Draw,
+                SoundChannel::Handling,
+                SND_DRAW,
+                0.85,
+                1.0,
+            );
+        }
+        return Ok(());
+    }
+
     let mut tracked_foley: Option<(ActionSoundTag, SoundChannel, &'static str, f32, f32)> = None;
     let mut oneshot_foley: Option<(SoundChannel, &'static str, f32, f32)> = None;
     let mut stop_tracked = false;
@@ -488,6 +538,10 @@ pub(crate) fn on_rifle_tp_sync(
     let now = CLIENT_TICKS.load(Ordering::Relaxed);
     let cue = value.state.0;
     let local_eid = LOCAL_ENTITY_ID.load(Ordering::Relaxed);
+
+    if apply_tp_scabbard_cue(eid, cue, now) {
+        return Ok(());
+    }
 
     if cue == TP_STATE_SPRINT_START || cue == TP_STATE_SPRINT_STOP {
         let sprint_until = if cue == TP_STATE_SPRINT_START {

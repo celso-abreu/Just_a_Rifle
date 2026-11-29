@@ -4,6 +4,16 @@ Histórico consolidado de evolução do mod (anteriormente *Blackpowder Legacy*,
 
 ---
 
+## `v0.12.0` — Cavalaria & Alforjes: Coldre de Sela 3D, Recarga em Baús de Carga, Tiro Montado e 15ª Conquista (2026-11-22)
+
+### Novos Sistemas de Jogo (`src/cavalry.rs`, `src/server.rs`, `src/pose.rs`, `src/hud.rs`, `src/exploration.rs`, `src/lib.rs`)
+- **Coldre de Sela 3D (`just_a_rifle:saddle_scabbard`):** montarias seladas (**Cavalo, Mula, Burro, Camelo, Cavalo-Esqueleto e Cavalo-Zumbi**) agora comportam uma **Winchester 1873** presa diagonalmente ao flanco da sela em 3D (com o cão refletindo câmara armada vs. vazia e oscilando sutilmente conforme a passada do animal). Guarde, saque ou troque de rifle com a tecla **`[G]`** (remapeável em *Opções > Controles*) montado ou a pé (`<= 3,6 m`), ou com **Agachar + Clique Direito** a pé com a Winchester em mãos sem bloquear o inventário vanilla da montaria (`Agachar + Clique Direito` de mãos vazias continua abrindo a sela/baú normalmente). Preserva munição exata (`0..=8`), encantamentos e nome customizado entre salvamentos, caindo intacta no mundo caso a sela seja removida ou a montaria morra.
+- **Alforje de Munição (Recarga Direta de Animais de Carga):** quando os cartuchos `.44-40` acabam no inventário pessoal, apertar **`[R]`** montado ou ao lado (`<= 3,5` blocos) de uma **Mula, Burro, Lhama ou Lhama de Comerciante** com baú puxa cartuchos `.44-40` diretamente dos alforjes (via `ENTITY_ITEMS` + transação atômica `HostTransaction`) sem desmontar nem abrir tela de inventário, somando a reserva disponível ao contador do HUD e ao tooltip do rifle.
+- **Balística de Cavalaria & Cadência de Galope:** proteção em 3 camadas contra fogo amigo acidental na própria montaria (avanço do raio da boca do cano além da cabeça/pescoço da montaria quando a linha de visada está livre, passagem contínua em `Hooks::projectile_impact` preservando velocidade/perfuração/ricochete, e proteção de passageiros no mesmo Camelo), além de oscilação orgânica em 3 tempos sincronizada à velocidade do galope que estabiliza ao parar na sela ou focar na mira de ferro (**ADS**).
+- **Assustar Equinos Selvagens & 15ª Conquista (`Cavalaria da Fronteira` / `Rough Rider`):** disparos secos assustam cavalos, burros e lhamas **não-domados** próximos (`<= 18` blocos, relincho + recuo/fuga da origem do estampido), enquanto montarias domadas e a montaria do atirador mantêm a calma; abater um monstro hostil com um disparo da Winchester montado em movimento desbloqueia a nova conquista **`just_a_rifle:rough_rider`**.
+
+---
+
 ## `v0.11.4` — Botões de Madeira como Gatilho de Uso Único (Acionam e Quebram em Seguida) (2026-11-22)
 
 ### Correções & Ajustes (`src/ballistics.rs`, `src/world_fx.rs`, `src/server.rs`, `src/constants.rs`)
