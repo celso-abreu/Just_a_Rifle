@@ -769,6 +769,7 @@ pub(crate) fn compute_cart_push_impulse(ray_dir: [f64; 3]) -> Option<[f64; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::constants::{BULLET_SWITCH_OUTLINE_RADIUS, MAX_BULLET_RAY_VOXELS};
 
     const BASE_BULLET_DAMAGE: f32 = 14.0;
 
