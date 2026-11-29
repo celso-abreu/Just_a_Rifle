@@ -78,6 +78,20 @@ def main() -> None:
     hmod_ver = re.search(r'^version\s*=\s*"([^"]+)"', hmod_txt, re.M)
     hmod_id = re.search(r'^id\s*=\s*"([^"]+)"', hmod_txt, re.M)
     sdk_pin = re.search(r'^sdk\s*=\s*"([0-9a-f]{40})"', cargo_txt, re.M)
+    cargo_lic = re.search(r'^license\s*=\s*"([^"]+)"', cargo_txt, re.M)
+    hmod_lic = re.search(r'^license\s*=\s*"([^"]+)"', hmod_txt, re.M)
+
+    license_file = ROOT / "LICENSE"
+    assert license_file.is_file(), "Missing root LICENSE file"
+    assert "All Rights Reserved" in license_file.read_text(encoding="utf-8"), (
+        "LICENSE must declare All Rights Reserved"
+    )
+    assert cargo_lic and cargo_lic.group(1) != "MIT", (
+        "Cargo.toml must not use permissive MIT license in private Dev repo"
+    )
+    assert hmod_lic and hmod_lic.group(1) == "All Rights Reserved", (
+        f"horizon-mod.toml expected license = 'All Rights Reserved', got {hmod_lic.group(1) if hmod_lic else None!r}"
+    )
 
     assert cargo_ver and hmod_ver and cargo_ver.group(1) == hmod_ver.group(1), (
         "Cargo.toml and horizon-mod.toml version mismatch"
@@ -95,34 +109,55 @@ def main() -> None:
     assert sdk_pin, "Missing 40-hex [package.metadata.horizon] sdk pin in Cargo.toml"
     sdk_sha = sdk_pin.group(1)
 
-    for wf_name in ("build-mod.yml", "release.yml", "pages.yml"):
+    assert not (ROOT / ".github" / "workflows" / "pages.yml").exists(), (
+        "Private Dev repo must not deploy local GitHub Pages (.github/workflows/pages.yml)"
+    )
+    assert not (ROOT / "docs").exists(), (
+        "Public docs/ should live under community/docs/ in the private Dev repo"
+    )
+
+    for wf_name in ("build-mod.yml", "release.yml", "publish-community.yml"):
         wf_txt = (ROOT / ".github" / "workflows" / wf_name).read_text()
         wf_pin = re.search(r"HORIZON_SDK_COMMIT:\s*([0-9a-f]{40})", wf_txt)
         assert wf_pin and wf_pin.group(1) == sdk_sha, (
             f"{wf_name} HORIZON_SDK_COMMIT does not match Cargo.toml sdk ({sdk_sha})"
         )
 
-    pages_info_path = ROOT / "docs" / "build-info.json"
-    index_html_path = ROOT / "docs" / "index.html"
-    assert index_html_path.is_file(), "Missing docs/index.html"
-    assert pages_info_path.is_file(), "Missing docs/build-info.json (run tools/build_pages.py --sync-docs)"
+    comm_docs = ROOT / "community" / "docs"
+    pages_info_path = comm_docs / "build-info.json"
+    index_html_path = comm_docs / "index.html"
+    comm_readme_path = ROOT / "community" / "README.md"
+    assert comm_readme_path.is_file(), "Missing community/README.md"
+    assert f"`v{ver}`" in comm_readme_path.read_text(encoding="utf-8"), (
+        f"community/README.md does not match v{ver}"
+    )
+    assert index_html_path.is_file(), "Missing community/docs/index.html"
+    assert pages_info_path.is_file(), (
+        "Missing community/docs/build-info.json (run tools/build_community.py --sync-template)"
+    )
     pages_info = json.loads(pages_info_path.read_text())
     assert pages_info.get("version") == ver, (
-        f"docs/build-info.json version ({pages_info.get('version')}) != {ver}"
+        f"community/docs/build-info.json version ({pages_info.get('version')}) != {ver}"
     )
     assert pages_info.get("sdk_commit") == sdk_sha, (
-        f"docs/build-info.json sdk_commit != Cargo.toml sdk ({sdk_sha})"
+        f"community/docs/build-info.json sdk_commit != Cargo.toml sdk ({sdk_sha})"
     )
     index_html = index_html_path.read_text()
     assert f'id="dl-badge">v{ver}</span>' in index_html, (
-        f"docs/index.html #dl-badge does not match v{ver}"
+        f"community/docs/index.html #dl-badge does not match v{ver}"
     )
     assert f'id="foot-version">v{ver}</span>' in index_html, (
-        f"docs/index.html #foot-version does not match v{ver}"
+        f"community/docs/index.html #foot-version does not match v{ver}"
+    )
+    assert "MIT License" not in index_html, (
+        "community/docs/index.html still mentions MIT License"
     )
 
     import semver_release
     semver_release.run_self_tests()
+
+    import build_community
+    build_community.run_self_tests()
 
     # Verify README.md Layout lists exact `src/*.rs` and `tools/*.py` files on disk.
     disk_rs = {p.name for p in (ROOT / "src").glob("*.rs")}

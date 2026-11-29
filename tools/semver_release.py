@@ -18,8 +18,8 @@ Synchronizes all versioned files atomically:
   2. `horizon-mod.toml`
   3. `README.md`
   4. `CHANGELOG.md`
-  5. `docs/index.html`
-  6. `docs/build-info.json` (via `tools/build_pages.py --sync-docs`)
+  5. `community/README.md`, `community/docs/index.html` & `community/docs/build-info.json`
+     (via `tools/build_community.py --sync-template`)
 """
 
 from __future__ import annotations
@@ -392,25 +392,9 @@ def sync_version_across_files(
             changelog_txt = changelog_txt.rstrip() + "\n\n---\n\n" + section
         changelog_path.write_text(changelog_txt, encoding="utf-8")
 
-    # 5. docs/index.html static fallback badges
-    index_path = root / "docs" / "index.html"
-    if index_path.is_file():
-        idx_txt = index_path.read_text(encoding="utf-8")
-        idx_txt = re.sub(
-            r'(<span[^>]*id="dl-badge"[^>]*>)v\d+\.\d+\.\d+(</span>)',
-            rf"\g<1>v{new_ver}\2",
-            idx_txt,
-        )
-        idx_txt = re.sub(
-            r'(<span[^>]*id="foot-version"[^>]*>)v\d+\.\d+\.\d+(</span>)',
-            rf"\g<1>v{new_ver}\2",
-            idx_txt,
-        )
-        index_path.write_text(idx_txt, encoding="utf-8")
-
-    # 6. docs/build-info.json via build_pages.py --sync-docs
+    # 5. Synchronize sanitized `community/` template (`community/README.md`, `community/docs/*`)
     subprocess.run(
-        [sys.executable, str(root / "tools" / "build_pages.py"), "--sync-docs"],
+        [sys.executable, str(root / "tools" / "build_community.py"), "--sync-template"],
         cwd=root,
         check=True,
     )
