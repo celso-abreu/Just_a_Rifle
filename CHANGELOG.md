@@ -4,6 +4,16 @@ Histórico consolidado de evolução do mod (anteriormente *Blackpowder Legacy*,
 
 ---
 
+## `v0.11.2` — Correções & Ajustes (Patch) (2026-11-28)
+
+### Correções & Ajustes
+- **`ballistics`:** raycast outline shapes for buttons, levers, and cobwebs (`c47078e`)
+
+### Manutenção & Infraestrutura
+- **`pages`:** remove SHA-256 copy button from download page (`96b9657`)
+
+---
+
 ## `v0.11.1` — Poses em 3ª Pessoa (Repouso, Corrida & Mira ADS), Remoção do Som de Flecha e Versionamento SemVer Automático
 
 ### Correções & Ajustes (`src/lib.rs`, `src/client_audio.rs`, `assets/just_a_rifle/items/winchester_1873.json`)
