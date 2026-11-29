@@ -1,0 +1,34 @@
+name: Relatar Bug / Bug Report
+description: Relate um erro visual, sonoro, de física ou de gameplay no Just a Rifle.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Versão do Mod (just_a_rifle.hmod)
+      description: Qual versão você está usando? (ex. v0.12.0)
+      placeholder: "v0.12.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Ambiente
+      options:
+        - Singleplayer
+        - Multiplayer (Servidor dedicado / LAN)
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: O que aconteceu?
+      description: Descreva o problema e como reproduzi-lo passo a passo.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Prints, vídeo ou trecho do log (opcional)
+      description: Anexe imagens ou cole mensagens de erro do Horizon se houver.

@@ -1,0 +1,58 @@
+Copyright (c) 2026 celso-abreu. All Rights Reserved / Todos os Direitos Reservados.
+
+================================================================================
+PORTUGUÊS — LICENÇA PROPRIETÁRIA (TODOS OS DIREITOS RESERVADOS)
+================================================================================
+
+Todo o código-fonte, lógica de jogo, binários WebAssembly (`mod.wasm`), modelos
+3D (`.bbmodel` e malhas JSON), texturas, ícones, animações, arquivos de dados e
+identidade visual do projeto "Just a Rifle" são propriedade intelectual exclusiva
+de celso-abreu, protegidos pelas leis de direitos autorais aplicáveis.
+
+1. USO PERMITIDO (JOGADORES):
+   É concedida permissão gratuita, pessoal, não exclusiva e revogável apenas
+   para baixar o pacote oficial compilado (`just_a_rifle.hmod`) a partir dos
+   canais oficiais do autor e executá-lo no cliente/servidor Horizon para uso
+   pessoal em jogo.
+
+2. RESTRIÇÕES ESTRITAS (PROIBIDO SEM AUTORIZAÇÃO EXPRESSA POR ESCRITO):
+   - Copiar, extrair, adaptar ou reutilizar modelos 3D, texturas, animações,
+     ícones ou código-fonte/binário em outros mods, resource packs ou projetos;
+   - Descompilar, fazer engenharia reversa ou modificar o pacote `.hmod` / `mod.wasm`;
+   - Redistribuir, re-hospedar ("reupload") ou incluir o arquivo `.hmod` em sites
+     de terceiros ou pacotes pagos/monetizados sem permissão prévia do autor;
+   - Utilizar qualquer parte deste projeto para fins comerciais.
+
+3. ÁUDIO DE TERCEIROS (CC0 / DOMÍNIO PÚBLICO):
+   Os efeitos sonoros listados em `SOUND-CREDITS.md` são provenientes de fontes
+   em Domínio Público / Creative Commons Zero (CC0 1.0) e permanecem sob seus
+   respectivos termos originais.
+
+================================================================================
+ENGLISH — PROPRIETARY LICENSE (ALL RIGHTS RESERVED)
+================================================================================
+
+All source code, gameplay logic, WebAssembly binaries (`mod.wasm`), 3D models
+(`.bbmodel` and JSON meshes), textures, icons, animations, data definitions, and
+branding of "Just a Rifle" are the exclusive intellectual property of
+celso-abreu. All rights not expressly granted herein are reserved.
+
+1. PERMITTED USE (PLAYERS):
+   You are granted a free, personal, non-exclusive, revocable license solely to
+   download the unmodified official `.hmod` package (`just_a_rifle.hmod`) from
+   the author's official release channels and run it within Horizon for personal
+   gameplay.
+
+2. STRICT PROHIBITIONS (WITHOUT PRIOR WRITTEN PERMISSION):
+   - Copying, extracting, adapting, or reusing any 3D models, textures, icons,
+     animations, data files, or source/compiled code in other mods, resource
+     packs, or projects;
+   - Decompiling, reverse-engineering, tampering with, or modifying `.hmod` or
+     `mod.wasm`;
+   - Redistributing, re-uploading, mirroring, or bundling the `.hmod` package on
+     third-party websites or monetized modpacks without explicit permission;
+   - Any commercial use, sale, or monetization of the mod or its assets.
+
+3. THIRD-PARTY AUDIO (CC0 / PUBLIC DOMAIN):
+   Sound effects documented in `SOUND-CREDITS.md` originate from CC0 1.0 /
+   Public Domain sources and remain governed by their respective original terms.

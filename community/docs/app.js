@@ -1,8 +1,8 @@
 (() => {
   "use strict";
 
-  const REPO = "celso-abreu/Just_a_Rifle";
-  const CACHE_KEY = "jar_gh_releases_v2";
+  const FALLBACK_REPO = "celso-abreu/Just_a_Rifle-Community";
+  const CACHE_PREFIX = "jar_gh_releases_v3_";
   const CACHE_TTL_MS = 180_000;
 
   const I18N = {
@@ -16,7 +16,8 @@
       "install.s2":
         "Mova para a pasta <code>horizon-mods/</code> da instância <em>(não use “Add native mod”)</em>.",
       "install.s3": "Abra o mundo e jogue.",
-      "foot.notes": "Notas da versão"
+      "foot.notes": "Notas da versão",
+      "foot.license": "Todos os direitos reservados"
     },
     en: {
       "top.status": "Always up to date",
@@ -28,7 +29,8 @@
       "install.s2":
         "Drop it into your instance's <code>horizon-mods/</code> folder <em>(do not use “Add native mod”)</em>.",
       "install.s3": "Launch your world and play.",
-      "foot.notes": "Release notes"
+      "foot.notes": "Release notes",
+      "foot.license": "All Rights Reserved"
     }
   };
 
@@ -43,6 +45,25 @@
     } catch (_) {}
     const nav = (navigator.language || "en").toLowerCase();
     return nav.startsWith("pt") ? "pt" : "en";
+  }
+
+  function resolveCommunityRepo(info) {
+    if (info && typeof info.repo === "string" && info.repo.includes("/")) {
+      return info.repo;
+    }
+    try {
+      const host = String(window.location.hostname || "").toLowerCase();
+      if (host.endsWith(".github.io")) {
+        const owner = host.slice(0, -".github.io".length);
+        const seg = String(window.location.pathname || "")
+          .split("/")
+          .filter(Boolean)[0];
+        if (owner && seg) {
+          return `${owner}/${seg}`;
+        }
+      }
+    } catch (_) {}
+    return FALLBACK_REPO;
   }
 
   function formatBytes(bytes) {
@@ -98,9 +119,10 @@
     }
   }
 
-  async function fetchGitHubReleases() {
+  async function fetchGitHubReleases(repoSlug) {
+    const cacheKey = `${CACHE_PREFIX}${repoSlug}`;
     try {
-      const cachedRaw = sessionStorage.getItem(CACHE_KEY);
+      const cachedRaw = sessionStorage.getItem(cacheKey);
       if (cachedRaw) {
         const parsed = JSON.parse(cachedRaw);
         if (Date.now() - parsed.ts < CACHE_TTL_MS && Array.isArray(parsed.data)) {
@@ -110,14 +132,14 @@
     } catch (_) {}
 
     try {
-      const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=5`, {
+      const res = await fetch(`https://api.github.com/repos/${repoSlug}/releases?per_page=5`, {
         headers: { Accept: "application/vnd.github+json" }
       });
       if (!res.ok) return [];
       const data = await res.json();
       if (!Array.isArray(data)) return [];
       try {
-        sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), data }));
+        sessionStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), data }));
       } catch (_) {}
       return data;
     } catch (_) {
@@ -127,18 +149,19 @@
 
   function renderDynamicState() {
     const info = cachedBuildInfo;
+    const repoSlug = resolveCommunityRepo(info);
     const releases = cachedReleases;
     const latestRel = (releases || []).find((r) => !r.draft && findHmodAsset(r));
     const latestAsset = latestRel ? findHmodAsset(latestRel) : null;
 
-    let chosenTag = (info && info.tag) || "v0.11.1";
+    let chosenTag = (info && info.tag) || "v0.12.0";
     let chosenUrl =
       (info && info.release_tagged_url) ||
-      `https://github.com/${REPO}/releases/latest/download/just_a_rifle.hmod`;
+      `https://github.com/${repoSlug}/releases/latest/download/just_a_rifle.hmod`;
     let chosenFilename = (info && info.hmod_filename) || "just_a_rifle.hmod";
     let chosenSize = info ? info.hmod_size_bytes : null;
     let chosenDate = info ? info.built_at_utc : null;
-    let releaseNotesUrl = `https://github.com/${REPO}/releases/tag/${chosenTag}`;
+    let releaseNotesUrl = `https://github.com/${repoSlug}/releases/tag/${chosenTag}`;
 
     if (info && info.has_bundled_hmod && info.bundled_download_url) {
       chosenUrl = info.bundled_download_url;
@@ -159,10 +182,11 @@
         chosenDate = latestRel.published_at;
         releaseNotesUrl = latestRel.html_url || releaseNotesUrl;
       } else {
-        chosenUrl = info.release_latest_url;
+        chosenUrl = info.release_latest_url || chosenUrl;
       }
     }
 
+    const repoLink = document.getElementById("github-repo-link");
     const dlBtn = document.getElementById("primary-download-btn");
     const dlBadge = document.getElementById("dl-badge");
     const metaSize = document.getElementById("meta-size");
@@ -170,6 +194,10 @@
     const footVer = document.getElementById("foot-version");
     const relLink = document.getElementById("release-link");
 
+    if (repoLink) {
+      repoLink.href = (info && info.repo_url) || `https://github.com/${repoSlug}`;
+      repoLink.textContent = currentLang === "pt" ? "Comunidade" : "Community";
+    }
     if (dlBtn) {
       dlBtn.href = chosenUrl;
       dlBtn.setAttribute("download", chosenFilename);
@@ -212,9 +240,10 @@
   async function init() {
     setupInteractions();
     applyTranslations();
-    const [info, releases] = await Promise.all([fetchBuildInfo(), fetchGitHubReleases()]);
+    const info = await fetchBuildInfo();
     cachedBuildInfo = info;
-    cachedReleases = releases;
+    const repoSlug = resolveCommunityRepo(info);
+    cachedReleases = await fetchGitHubReleases(repoSlug);
     renderDynamicState();
   }
 

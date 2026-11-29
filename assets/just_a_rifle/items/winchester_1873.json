@@ -4,7 +4,7 @@
     "property": "minecraft:display_context",
     "cases": [
       {
-        "when": ["gui", "ground", "fixed"],
+        "when": ["gui", "ground", "fixed", "on_shelf"],
         "model": {
           "type": "minecraft:model",
           "model": "just_a_rifle:item/winchester_1873_lod"

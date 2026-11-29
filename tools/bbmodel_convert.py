@@ -224,8 +224,13 @@ def main() -> None:
             },
             "fixed": {
                 "rotation": [0, 90, 0],
-                "translation": [0, 0, 0],
-                "scale": [0.4, 0.4, 0.4],
+                "translation": [0.13, -0.35, -2.65],
+                "scale": [0.66, 0.66, 0.66],
+            },
+            "on_shelf": {
+                "rotation": [0, -90, 0],
+                "translation": [-0.25, 0.0, 1.4],
+                "scale": [1.31, 1.31, 1.31],
             },
         },
     }

@@ -25,6 +25,7 @@ mod pose;
 mod server;
 mod settings;
 mod skin;
+mod storage;
 mod world_fx;
 
 use std::collections::BTreeMap;
@@ -38,14 +39,15 @@ use mod_api::{
     ClientTickPreEvent, ComputeFovEvent, ContainerLootFilledEvent, CustomArmPose,
     EntityInteractEvent, ExplosionInteraction, ExplosionSettings, Flow, FluidKey, GameRuleValue,
     GetArmPoseEvent, GuiLayerPreEvent, GuiRenderPostEvent, Hand, HearsProjectileImpactsEvent,
-    Hooks, Host, HostSide, HumanoidPart, Identifier, InteractionResult, ItemKey, ItemTooltipEvent,
-    KeyConflictContext, KeyMappingPreEvent, KeyRegistration, LevelHost, LevelRandomHost, LevelRef,
-    LevelTickPostEvent, LivingDamagePreEvent, LivingDeathEvent, LivingEquipmentChangeEvent,
-    LivingShieldBlockEvent, LootDropsEvent, ModelBakingCompletedEvent, ParticleKey,
-    ParticleOptions, PayloadId, PlayLevelSoundAtPositionEvent, ProjectileImpactEvent, Registrar,
-    RegistrationContext, RenderFramePreEvent, RenderHandEvent, RenderLivingPostEvent,
-    RenderPlayerPostEvent, ServerHost, ServerTickEvent, ServerTickPhase, SettingChangedEvent,
-    SoundSource, StandaloneModelsEvent, SubmitCustomGeometryEvent, ToClient, ToServer, VarInt,
+    Hooks, Host, HostSide, HumanoidPart, Identifier, InteractionResult, InventoryMoveItemEvent,
+    ItemKey, ItemTooltipEvent, KeyConflictContext, KeyMappingPreEvent, KeyRegistration, LevelHost,
+    LevelRandomHost, LevelRef, LevelTickPostEvent, LivingDamagePreEvent, LivingDeathEvent,
+    LivingEquipmentChangeEvent, LivingShieldBlockEvent, LootDropsEvent, ModelBakingCompletedEvent,
+    ParticleKey, ParticleOptions, PayloadId, PlayLevelSoundAtPositionEvent, ProjectileImpactEvent,
+    Registrar, RegistrationContext, RenderFramePreEvent, RenderHandEvent, RenderLivingPostEvent,
+    RenderPlayerPostEvent, RightClickBlockEvent, ServerHost, ServerTickEvent, ServerTickPhase,
+    SettingChangedEvent, SoundSource, StandaloneModelsEvent, SubmitCustomGeometryEvent, ToClient,
+    ToServer, VarInt,
 };
 
 use crate::arms::{invalidate_skin_sprite_cache, PlayerArms};
@@ -95,6 +97,11 @@ use crate::settings::{
     classify_incoming_level_sound, client_settings, mark_settings_dirty, mix_client_sound,
     refresh_client_settings, refresh_settings_if_dirty, register_all_settings, AdsMode,
     BackSlingStyle, LevelSoundDecision, SoundChannel,
+};
+use crate::storage::{
+    clear_client_storage_state, on_inventory_move_item, on_right_click_block,
+    on_server_level_sound_for_storage, submit_pot_rifle_tips, sync_client_pot_rifles_tick,
+    tick_server_storage,
 };
 use crate::world_fx::{
     clear_world_effects, find_first_no_collision_target_hit, handle_bullet_no_collision_impact,
@@ -330,6 +337,9 @@ fn resolve_rifle_models(host: &dyn ClientHost) -> Option<RifleModels> {
         bullet_hole: assets
             .model(&Identifier::parse(MODEL_BULLET_HOLE_ID).ok()?)
             .ok()?,
+        pot_tip: assets
+            .model(&Identifier::parse(MODEL_POT_TIP_ID).ok()?)
+            .unwrap_or(body_lod),
     })
 }
 
@@ -357,6 +367,7 @@ impl Hooks for Mod {
             MODEL_CARTRIDGE_ID,
             MODEL_CASING_ID,
             MODEL_BULLET_HOLE_ID,
+            MODEL_POT_TIP_ID,
         ] {
             event.models.push(id.into());
         }
@@ -893,6 +904,22 @@ impl Hooks for Mod {
         handle_mount_entity_interact(host, event)
     }
 
+    fn right_click_block(
+        &self,
+        host: HostSide<'_>,
+        event: &mut RightClickBlockEvent<'_>,
+    ) -> Flow {
+        on_right_click_block(host, event)
+    }
+
+    fn inventory_move_item(
+        &self,
+        host: &dyn Host,
+        event: &mut InventoryMoveItemEvent<'_>,
+    ) -> Flow {
+        on_inventory_move_item(host, event)
+    }
+
     fn living_equipment_change(
         &self,
         host: &mut dyn ServerHost,
@@ -927,7 +954,8 @@ impl Hooks for Mod {
         host: HostSide<'_>,
         event: &mut PlayLevelSoundAtPositionEvent,
     ) -> Flow {
-        if !matches!(host, HostSide::Client(_)) {
+        if let HostSide::Server(server_host) = host {
+            on_server_level_sound_for_storage(server_host, event);
             return Flow::Continue;
         }
         let cfg = client_settings();
@@ -1065,6 +1093,7 @@ impl Hooks for Mod {
             LOCAL_OFFHAND_PACKED.store(0, Ordering::Relaxed);
             SLUNG_RIFLES.lock().unwrap().clear();
             clear_client_cavalry_state();
+            clear_client_storage_state();
             clear_remote_pose_tables();
             clear_world_effects();
             crate::ballistics::clear_all_pending_impacts();
@@ -1094,6 +1123,7 @@ impl Hooks for Mod {
         LOCAL_ENTITY_ID.store(local_eid, Ordering::Relaxed);
         LOCAL_RESERVE_AMMO.store(count_local_reserve_ammo(host), Ordering::Relaxed);
         sync_client_scabbards_tick(host, tick);
+        sync_client_pot_rifles_tick(host, tick);
         if tick % 20 == 0 {
             prune_remote_client_tables(host, tick);
             SLUNG_RIFLES
@@ -1400,6 +1430,7 @@ impl Hooks for Mod {
         tick_active_bullets(host, now);
         tick_barrel_heat(host, now);
         tick_stone_button_releases(host, now);
+        tick_server_storage(host, now);
         flush_pending_exploration_advancements(host);
     }
 
@@ -1682,6 +1713,7 @@ impl Hooks for Mod {
 
     fn submit_custom_geometry(&self, _: &dyn ClientHost, event: &mut SubmitCustomGeometryEvent<'_>) {
         submit_world_effects(event.draw);
+        submit_pot_rifle_tips(event.draw);
     }
 
     fn compute_fov(&self, _: &dyn ClientHost, event: &mut ComputeFovEvent) {

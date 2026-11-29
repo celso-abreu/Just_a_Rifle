@@ -76,6 +76,7 @@ pub(crate) fn reset_server_state() {
     PENDING_BUTTON_RELEASES.lock().unwrap().clear();
     PLAYER_SPRINT_SYNC.lock().unwrap().clear();
     reset_server_cavalry_state();
+    crate::storage::reset_server_storage_state();
 }
 
 pub(crate) fn schedule_button_followup(
