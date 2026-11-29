@@ -120,7 +120,11 @@ fn normalize_cardinal_face(face: [i32; 3]) -> [i32; 3] {
     }
 }
 
-fn sample_world_light(host: &dyn ClientHost, dimension: &str, pos: [i32; 3]) -> LightCoords {
+pub(crate) fn sample_world_light(
+    host: &dyn ClientHost,
+    dimension: &str,
+    pos: [i32; 3],
+) -> LightCoords {
     let default_light = LightCoords::new(0, 15).unwrap_or(LightCoords::FULL_BRIGHT);
     let Some(level) = host.level(dimension) else {
         return default_light;
@@ -1137,6 +1141,9 @@ fn handle_bullet_block_impact(
     // Horizon natively shatters `decorated_pot` and `chorus_flower` right after `projectile_impact`
     // when `can_break` holds; we shatter thin window panes, flower pots, and stalactites directly.
     let native_will_shatter = can_break && (is_decorated_pot || is_chorus_flower);
+    if native_will_shatter && is_decorated_pot {
+        crate::storage::queue_pot_rifle_removal(host.dimension(), event.block);
+    }
     let mut shattered_now = false;
     let mut suppress_decal = native_will_shatter
         || is_bell
@@ -2745,7 +2752,11 @@ pub(crate) fn step_world_effects(host: &dyn ClientHost, dt: f32) {
 
 /// Builds a right-handed (`det > 0`) row-major `3x4` local transform around model center
 /// `[0.5, 0.5, 0.5]` from scaled basis columns `(col_x, col_y, col_z)`.
-fn centered_row_major_3x4(col_x: [f32; 3], col_y: [f32; 3], col_z: [f32; 3]) -> [f32; 12] {
+pub(crate) fn centered_row_major_3x4(
+    col_x: [f32; 3],
+    col_y: [f32; 3],
+    col_z: [f32; 3],
+) -> [f32; 12] {
     let tx = -0.5 * (col_x[0] + col_y[0] + col_z[0]);
     let ty = -0.5 * (col_x[1] + col_y[1] + col_z[1]);
     let tz = -0.5 * (col_x[2] + col_y[2] + col_z[2]);

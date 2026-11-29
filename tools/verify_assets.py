@@ -279,10 +279,18 @@ def main() -> None:
         top_model.get("property") == "minecraft:display_context"
         and any(
             "gui" in c.get("when", [])
+            and "on_shelf" in c.get("when", [])
             and c.get("model", {}).get("model") == f"{MOD_ID}:item/winchester_1873_lod"
             for c in top_model.get("cases", [])
         )
-    ), "items/winchester_1873.json must route GUI display_context to winchester_1873_lod"
+    ), "items/winchester_1873.json must route GUI & on_shelf display_context to winchester_1873_lod"
+
+    pot_tip_json = json.loads(
+        (ROOT / "assets" / MOD_ID / "models" / "special" / "winchester_pot_tip.json").read_text()
+    )
+    assert 4 <= len(pot_tip_json["elements"]) <= 12, (
+        f"special/winchester_pot_tip.json: expected compact 4..=12 elements, got {len(pot_tip_json['elements'])}"
+    )
 
     for rel_lod in ("item/winchester_1873_lod.json", "special/winchester_body_lod.json"):
         lod_json = json.loads((ROOT / "assets" / MOD_ID / "models" / rel_lod).read_text())

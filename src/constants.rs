@@ -18,6 +18,7 @@ pub(crate) const MODEL_GATE_ID: &str = "just_a_rifle:special/winchester_gate";
 pub(crate) const MODEL_CARTRIDGE_ID: &str = "just_a_rifle:special/winchester_cartridge";
 pub(crate) const MODEL_CASING_ID: &str = "just_a_rifle:special/winchester_casing";
 pub(crate) const MODEL_BULLET_HOLE_ID: &str = "just_a_rifle:special/bullet_hole";
+pub(crate) const MODEL_POT_TIP_ID: &str = "just_a_rifle:special/winchester_pot_tip";
 
 pub(crate) const SND_FIRE: &str = "just_a_rifle:item.winchester_fire";
 pub(crate) const SND_THUMP: &str = "just_a_rifle:item.winchester_thump";

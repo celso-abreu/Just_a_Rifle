@@ -18,6 +18,7 @@ Just one finely crafted lever-action rifle for [Horizon](https://github.com/hori
 - **G** (remappable in **Options > Controls**) — or **Sneak + Right-Click** on a saddled **Horse, Mule, Donkey, Camel, or Skeleton/Zombie Horse** — stows, draws, or swaps a **Winchester 1873** in a **3D Saddle Scabbard** angled along the mount's flank (`winchester_sling` / `winchester_draw` foley), preserving loaded `.44-40` rounds, enchantments, and custom names across saves and dropping intact if the saddle is removed or the mount dies. Mounted gunplay clears your own mount's head/neck hitbox cleanly, sways with 3-beat gallop cadence (dampened in ADS or halted in the saddle), and spooks untamed wild horses/llamas on live gunshots while tamed mounts stand firm.
 - **I** (remappable in **Options > Controls**) plays a 3.4-second **weapon inspection** sequence showing both sides of the receiver, walnut stock, and brass carrier.
 - **F** (swap to off-hand) **slings the rifle diagonally across the player's back** in 3rd-person (`44°` barrel-up / stock-down, adapting depth automatically over chest armor), while main-hand 3rd-person (`F5` & multiplayer) transitions dynamically across **5 two-handed postures** with synchronized remote 3D Mono reload/lever foley and brass casing ejection.
+- **Armory Display & Storage**: **Item Frames** (`~0.98`-block true Carbine scale) and **Wooden Shelves** (`~0.975`-block horizontal gun-rack occupying all 3 shelf slots exclusively from center `slot 1`, retrievable from any section and guarded against mixed items/hoppers) showcase the full-size Winchester, while storing a Winchester inside a **Decorated Pot** leaves its blued-steel muzzle crown and front sight peeking subtly out of the pot's neck.
 
 ## Build and test
 
@@ -75,6 +76,7 @@ src/
   pose.rs                   # 2nd-order springs, TAC state machine, hands & sight kinematics
   client_audio.rs           # tracked foley cancellation, indoor blast concussion & sync handlers
   hud.rs                    # western brass ammo HUD, headshot hitmarker, ADS vignette & tooltips
+  storage.rs                # full-shelf horizontal gun-rack exclusivity & Decorated Pot muzzle tip
   world_fx.rs               # reactive targets, candle/TNT/leaf FX, decals & 3D brass casings
   exploration.rs            # structure chest loot, Illager .44-40 drops & 15 advancements
   server.rs                 # authoritative firing, acoustics, barrel heat, water & reload loop
@@ -87,8 +89,8 @@ data/just_a_rifle/
 assets/just_a_rifle/
   items/                    # 26.3 item definitions (routes GUI/ground/3rd-person to fast 3D LOD)
   models/item/              # full 336-element first-person mesh + 40-element 3D LOD item mesh
-  models/special/           # 9 standalone sub-models: body, body_lod, lever, hammer, trigger,
-                            #   gate, cartridge, spent casing, and terrain bullet-hole decal
+  models/special/           # 10 standalone sub-models: body, body_lod, lever, hammer, trigger,
+                            #   gate, cartridge, spent casing, pot muzzle tip & terrain bullet-hole decal
   textures/item/            # 32x32 cartridge & bullet, 16x16 cutout bullet hole + 1024x1024 rifle sheet
   sounds/ + sounds.json     # 20 sound events across 23 48 kHz CC0 .ogg files + localized subtitles
   lang/                     # en_us, pt_br, pt_pt (145 keys: items, tooltips, 33 settings, 15 advancements)

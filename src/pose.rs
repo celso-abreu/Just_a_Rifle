@@ -34,6 +34,7 @@ pub(crate) struct RifleModels {
     pub(crate) cartridge: ModelRef,
     pub(crate) casing: ModelRef,
     pub(crate) bullet_hole: ModelRef,
+    pub(crate) pot_tip: ModelRef,
 }
 
 #[derive(Clone, Copy, PartialEq)]
