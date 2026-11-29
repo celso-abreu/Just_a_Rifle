@@ -65,7 +65,7 @@ use crate::exploration::{
     distance_3d, flush_pending_exploration_advancements, grant_mod_criterion,
     handle_living_death_advancements, is_tracked_rifle_bullet, on_container_loot_filled,
     on_loot_drops, record_bullet_entity_hit, reset_exploration_state, resolve_shooter_and_distance,
-    resolve_shot_origin_for_owner,
+    resolve_shooter_eid_for_bullet, resolve_shot_origin_for_owner,
 };
 use crate::hud::{
     count_local_reserve_ammo, render_gui_layer_pre, render_gui_post, render_item_tooltip,
@@ -463,28 +463,55 @@ impl Hooks for Mod {
             if event.entity.is_none() {
                 handle_bullet_terrain_impact(host, event);
             } else if let Some(victim_id) = event.entity
-                && victim_id != event.owner
                 && let Some(level) = host.level(event.dimension)
             {
-                if let Some((seg_a, _)) = find_active_bullet_ray(host, event.at)
+                let now = SERVER_TICKS.load(Ordering::Relaxed);
+                let bullet_ray = find_active_bullet_ray(host, Some(event.projectile), event.at);
+                let effective_owner = if event.owner != 0 {
+                    event.owner
+                } else {
+                    bullet_ray
+                        .map(|r| r.shooter_eid)
+                        .filter(|&id| id != 0)
+                        .or_else(|| resolve_shooter_eid_for_bullet(event.projectile, now))
+                        .unwrap_or(0)
+                };
+                if effective_owner != 0 && victim_id == effective_owner {
+                    return Flow::Continue;
+                }
+
+                if let Some(ray) = bullet_ray
                     && let Some(nc_hit) =
-                        find_first_no_collision_target_hit(host, level, seg_a, event.at)
+                        find_first_no_collision_target_hit(host, level, ray.origin, event.at)
                     && nc_hit.ray.t < 0.999
                 {
-                    handle_bullet_no_collision_impact(host, event.dimension, event.owner, nc_hit);
+                    handle_bullet_no_collision_impact(
+                        host,
+                        event.dimension,
+                        Some(event.projectile),
+                        effective_owner,
+                        nc_hit,
+                        Some(ray.dir),
+                    );
                     if let Some(proj) = host.entity(event.projectile) {
                         let _ = proj.discard(host);
                     }
                     return Flow::Cancel;
                 }
 
-                let now = SERVER_TICKS.load(Ordering::Relaxed);
                 consume_bullet_water_splash_on_impact(host, level, event.at);
-                flush_bullet_flyby_on_impact(host, level, event.owner, event.at, Some(victim_id));
+                flush_bullet_flyby_on_impact(
+                    host,
+                    level,
+                    Some(event.projectile),
+                    effective_owner,
+                    event.at,
+                    Some(victim_id),
+                );
 
                 let victim_ent = host.entity(victim_id);
-                let shooter_dist = if event.owner != 0 {
-                    resolve_shooter_and_distance(host, level, event.owner, event.at)
+                let shooter_dist = if effective_owner != 0 {
+                    resolve_shooter_and_distance(host, level, effective_owner, event.at)
                 } else {
                     None
                 };
@@ -530,9 +557,9 @@ impl Hooks for Mod {
                 let aabb = victim_ent.and_then(|e| e.bounding_box(host));
                 let eye_h = victim_ent.and_then(|e| e.eye_height(host));
 
-                let (ray_origin, ray_dir) = find_active_bullet_ray(host, event.at).unwrap_or_else(
-                    || {
-                        let orig = resolve_shot_origin_for_owner(event.owner)
+                let (ray_origin, ray_dir) =
+                    bullet_ray.map(|r| (r.origin, r.dir)).unwrap_or_else(|| {
+                        let orig = resolve_shot_origin_for_owner(effective_owner)
                             .or_else(|| {
                                 shooter_dist
                                     .as_ref()
@@ -547,8 +574,7 @@ impl Hooks for Mod {
                                 event.at[2] - orig[2],
                             ],
                         )
-                    },
-                );
+                    });
 
                 // Heavy iron minecarts (`minecart`, `chest_minecart`, `furnace_minecart`, `hopper_minecart`):
                 // `.44-40` lead clangs off the iron tub with sparks and shoves the cart along the rails
@@ -655,13 +681,19 @@ impl Hooks for Mod {
                     let dist = shooter_dist.map_or(0.0, |(_, d)| d);
                     let eval = evaluate_ballistics(dist, false);
                     record_pending_shield_block(
-                        event.owner as i32,
+                        event.projectile,
+                        effective_owner as i32,
                         victim_id as i32,
                         eval.total_multiplier,
                     );
                 } else if let Some((shooter, dist)) = shooter_dist {
                     let eval = evaluate_ballistics(dist, is_headshot);
-                    record_pending_impact(event.owner as i32, victim_id as i32, eval);
+                    record_pending_impact(
+                        event.projectile,
+                        effective_owner as i32,
+                        victim_id as i32,
+                        eval,
+                    );
                     record_bullet_entity_hit(victim_id, shooter.uuid(), dist, eval.is_headshot, now);
 
                     if eval.is_headshot && let Some(crit) = CRIT_KEY.get().copied() {
@@ -710,7 +742,9 @@ impl Hooks for Mod {
         }
         let now = SERVER_TICKS.load(Ordering::Relaxed);
         let bullet_u32 = event.source.direct as u32;
-        let mult = if let Some(m) = take_pending_shield_block(event.source.causing, event.entity) {
+        let mult = if let Some(m) =
+            take_pending_shield_block(bullet_u32, event.source.causing, event.entity)
+        {
             Some(m)
         } else if is_tracked_rifle_bullet(bullet_u32, now) {
             Some(1.0)
@@ -759,24 +793,31 @@ impl Hooks for Mod {
         let bullet_u32 = event.source.direct as u32;
 
         // Fast path: consume the exact sub-tick ray-AABB evaluation recorded moments earlier in
-        // `projectile_impact` for `(owner = source.causing, target = event.entity)`.
-        let eval = if let Some(pending) = take_pending_impact(event.source.causing, event.entity) {
-            Some(pending)
-        } else if is_tracked_rifle_bullet(bullet_u32, now) {
-            // Defensive fallback if `living_damage_pre` ever fires without a prior cached entry.
-            let dist = if event.source.causing > 0 {
-                let orig = resolve_shot_origin_for_owner(event.source.causing as u32);
-                match (orig, event.source.position) {
-                    (Some(a), Some(b)) => distance_3d(a, b),
-                    _ => 0.0,
-                }
+        // `projectile_impact` for `(projectile = source.direct, target = event.entity)`.
+        let eval =
+            if let Some(pending) = take_pending_impact(bullet_u32, event.source.causing, event.entity)
+            {
+                Some(pending)
+            } else if is_tracked_rifle_bullet(bullet_u32, now) {
+                // Defensive fallback if `living_damage_pre` ever fires without a prior cached entry.
+                let causing_eid = if event.source.causing > 0 {
+                    event.source.causing as u32
+                } else {
+                    resolve_shooter_eid_for_bullet(bullet_u32, now).unwrap_or(0)
+                };
+                let dist = if causing_eid > 0 {
+                    let orig = resolve_shot_origin_for_owner(causing_eid);
+                    match (orig, event.source.position) {
+                        (Some(a), Some(b)) => distance_3d(a, b),
+                        _ => 0.0,
+                    }
+                } else {
+                    0.0
+                };
+                Some(evaluate_ballistics(dist, false))
             } else {
-                0.0
+                None
             };
-            Some(evaluate_ballistics(dist, false))
-        } else {
-            None
-        };
 
         if let Some(ev) = eval {
             let base = event.container.new_damage();

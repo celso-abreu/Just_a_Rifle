@@ -348,6 +348,23 @@ pub(crate) fn resolve_shot_origin_for_owner(owner_entity_id: u32) -> Option<[f64
         .map(|s| s.origin)
 }
 
+/// Resolves the recorded shooter entity ID for a tracked `.44-40` projectile (`bullet_entity_id`),
+/// recovering the integrated-server host's `NonZeroU32` entity ID when `ProjectileImpactEvent.owner`
+/// is `0` (`native_thrower(None) => 0`).
+pub(crate) fn resolve_shooter_eid_for_bullet(bullet_entity_id: u32, now: u64) -> Option<u32> {
+    if bullet_entity_id == 0 {
+        return None;
+    }
+    RECENT_SHOTS
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|s| s.bullet_entity_id == bullet_entity_id && now.saturating_sub(s.tick) <= 200)
+        .map(|s| s.shooter_entity_id)
+        .filter(|&eid| eid != 0)
+}
+
 pub(crate) fn is_tracked_rifle_bullet(bullet_entity_id: u32, now: u64) -> bool {
     RECENT_SHOTS
         .lock()
