@@ -400,10 +400,19 @@ pub(crate) fn evaluate_lever_shot(
     match face_prop {
         "wall" => {
             // Wall levers point UP (+Y) when `powered=false` and DOWN (-Y) when `powered=true`.
+            // Mechanical grazing shots push vertically (`d[1] <= -0.05` or `>= 0.05`), while direct
+            // frontal rifle impacts (`push_into_support >= 0.35`) on the active handle half also
+            // snap the angled lever across natural standing/eye-level aim (`|d[1]| <= 0.14`), still
+            // rejecting steep shots into the mechanical stop.
+            let sup = attached_support_offset(face_prop, facing_prop);
+            let push_into_support =
+                d[0] * f64::from(sup[0]) + d[1] * f64::from(sup[1]) + d[2] * f64::from(sup[2]);
             if !powered {
-                local_hit[1] >= 0.40 && d[1] <= -0.05
+                local_hit[1] >= 0.40
+                    && (d[1] <= -0.05 || (push_into_support >= 0.35 && d[1] <= 0.14))
             } else {
-                local_hit[1] <= 0.60 && d[1] >= 0.05
+                local_hit[1] <= 0.60
+                    && (d[1] >= 0.05 || (push_into_support >= 0.35 && d[1] >= -0.14))
             }
         }
         "floor" | "ceiling" => {
@@ -461,6 +470,221 @@ pub(crate) fn classify_button_shot(
     } else {
         ButtonShotOutcome::None
     }
+}
+
+/// Squared Euclidean distance from point `p` to the finite 3D segment `a -> b`.
+pub(crate) fn point_to_segment_dist_sq(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
+    let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let ap = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+    let len_sq = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+    let t = if len_sq > 1e-12 {
+        ((ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / len_sq).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let dx = p[0] - (a[0] + ab[0] * t);
+    let dy = p[1] - (a[1] + ab[1] * t);
+    let dz = p[2] - (a[2] + ab[2] * t);
+    dx * dx + dy * dy + dz * dz
+}
+
+/// Exact sub-tick ray intersection against a `noCollision` block's `OutlineShape` (`[0..1]^3` boxes).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RayOutlineHit {
+    pub(crate) t: f64,
+    pub(crate) at: [f64; 3],
+    pub(crate) local_hit: [f64; 3],
+    pub(crate) face: [i32; 3],
+}
+
+fn fallback_opposing_cardinal_face(delta: [f64; 3]) -> [i32; 3] {
+    let ax = delta[0].abs();
+    let ay = delta[1].abs();
+    let az = delta[2].abs();
+    if ax >= ay && ax >= az {
+        [if delta[0] >= 0.0 { -1 } else { 1 }, 0, 0]
+    } else if ay >= az {
+        [0, if delta[1] >= 0.0 { -1 } else { 1 }, 0]
+    } else {
+        [0, 0, if delta[2] >= 0.0 { -1 } else { 1 }]
+    }
+}
+
+/// Tests finite 3D segment `seg_a -> seg_b` (`t in [0.0, 1.0]`) against a block's `[0..1]^3`
+/// outline boxes, inflating each box inside `[0..1]^3` by `radius` (the `.44` slug radius) while
+/// clamping `local_hit` back to the true box bounds for switch-pivot geometry.
+pub(crate) fn intersect_segment_with_outline_boxes(
+    block: [i32; 3],
+    boxes: &[[f64; 6]],
+    seg_a: [f64; 3],
+    seg_b: [f64; 3],
+    radius: f64,
+) -> Option<RayOutlineHit> {
+    let delta = [
+        seg_b[0] - seg_a[0],
+        seg_b[1] - seg_a[1],
+        seg_b[2] - seg_a[2],
+    ];
+    let len_sq = delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
+    if !len_sq.is_finite() || len_sq < 1e-12 {
+        return None;
+    }
+    let orig = [
+        seg_a[0] - f64::from(block[0]),
+        seg_a[1] - f64::from(block[1]),
+        seg_a[2] - f64::from(block[2]),
+    ];
+    let pad = if radius.is_finite() {
+        radius.max(0.0)
+    } else {
+        0.0
+    };
+
+    let mut best: Option<RayOutlineHit> = None;
+    'boxes: for b in boxes {
+        if b[3] <= b[0] || b[4] <= b[1] || b[5] <= b[2] {
+            continue;
+        }
+        let lo = [
+            (b[0] - pad).max(0.0),
+            (b[1] - pad).max(0.0),
+            (b[2] - pad).max(0.0),
+        ];
+        let hi = [
+            (b[3] + pad).min(1.0),
+            (b[4] + pad).min(1.0),
+            (b[5] + pad).min(1.0),
+        ];
+
+        let mut t_min = 0.0_f64;
+        let mut t_max = 1.0_f64;
+        let mut enter_face: Option<[i32; 3]> = None;
+
+        for axis in 0..3 {
+            if delta[axis].abs() < 1e-12 {
+                if orig[axis] < lo[axis] || orig[axis] > hi[axis] {
+                    continue 'boxes;
+                }
+            } else {
+                let inv_d = 1.0 / delta[axis];
+                let (t1, t2, n_enter) = if delta[axis] > 0.0 {
+                    (
+                        (lo[axis] - orig[axis]) * inv_d,
+                        (hi[axis] - orig[axis]) * inv_d,
+                        -1,
+                    )
+                } else {
+                    (
+                        (hi[axis] - orig[axis]) * inv_d,
+                        (lo[axis] - orig[axis]) * inv_d,
+                        1,
+                    )
+                };
+                if t1 > t_min {
+                    t_min = t1;
+                    let mut f = [0; 3];
+                    f[axis] = n_enter;
+                    enter_face = Some(f);
+                }
+                if t2 < t_max {
+                    t_max = t2;
+                }
+                if t_min > t_max + 1e-9 {
+                    continue 'boxes;
+                }
+            }
+        }
+
+        let t_hit = t_min.clamp(0.0, 1.0);
+        if best.is_some_and(|prev| t_hit >= prev.t) {
+            continue;
+        }
+        let raw_local = [
+            orig[0] + delta[0] * t_hit,
+            orig[1] + delta[1] * t_hit,
+            orig[2] + delta[2] * t_hit,
+        ];
+        let local_hit = [
+            raw_local[0].clamp(b[0], b[3]).clamp(0.0, 1.0),
+            raw_local[1].clamp(b[1], b[4]).clamp(0.0, 1.0),
+            raw_local[2].clamp(b[2], b[5]).clamp(0.0, 1.0),
+        ];
+        let at = [
+            f64::from(block[0]) + local_hit[0],
+            f64::from(block[1]) + local_hit[1],
+            f64::from(block[2]) + local_hit[2],
+        ];
+        let face = enter_face.unwrap_or_else(|| fallback_opposing_cardinal_face(delta));
+        best = Some(RayOutlineHit {
+            t: t_hit,
+            at,
+            local_hit,
+            face,
+        });
+    }
+    best
+}
+
+/// Returns all integer block cells pierced by the 3D segment `seg_a -> seg_b` in front-to-back
+/// Amanatides & Woo order (up to `max_voxels`), so `noCollision` switches (`lever`, `*_button`,
+/// `cobweb`) are evaluated strictly before any solid block behind them.
+pub(crate) fn collect_segment_voxels(
+    seg_a: [f64; 3],
+    seg_b: [f64; 3],
+    max_voxels: usize,
+) -> Vec<[i32; 3]> {
+    if max_voxels == 0
+        || !seg_a.iter().all(|v| v.is_finite())
+        || !seg_b.iter().all(|v| v.is_finite())
+    {
+        return Vec::new();
+    }
+    let delta = [
+        seg_b[0] - seg_a[0],
+        seg_b[1] - seg_a[1],
+        seg_b[2] - seg_a[2],
+    ];
+    let mut voxel = [
+        seg_a[0].floor() as i32,
+        seg_a[1].floor() as i32,
+        seg_a[2].floor() as i32,
+    ];
+    let mut step = [0_i32; 3];
+    let mut t_max = [f64::INFINITY; 3];
+    let mut t_delta = [f64::INFINITY; 3];
+
+    for axis in 0..3 {
+        let d = delta[axis];
+        if d > 1e-12 {
+            step[axis] = 1;
+            let next_bound = f64::from(voxel[axis] + 1);
+            t_max[axis] = (next_bound - seg_a[axis]) / d;
+            t_delta[axis] = 1.0 / d;
+        } else if d < -1e-12 {
+            step[axis] = -1;
+            let next_bound = f64::from(voxel[axis]);
+            t_max[axis] = (next_bound - seg_a[axis]) / d;
+            t_delta[axis] = -1.0 / d;
+        }
+    }
+
+    let mut out = Vec::with_capacity(max_voxels.min(16));
+    while out.len() < max_voxels {
+        out.push(voxel);
+        let (next_axis, next_t) = if t_max[0] <= t_max[1] && t_max[0] <= t_max[2] {
+            (0, t_max[0])
+        } else if t_max[1] <= t_max[2] {
+            (1, t_max[1])
+        } else {
+            (2, t_max[2])
+        };
+        if next_t > 1.0 - 1e-9 {
+            break;
+        }
+        voxel[next_axis] += step[next_axis];
+        t_max[next_axis] += t_delta[next_axis];
+    }
+    out
 }
 
 /// Computes a single specular grazing ricochet velocity (`<= ~25°` incidence against a hard
@@ -545,6 +769,7 @@ pub(crate) fn compute_cart_push_impulse(ray_dir: [f64; 3]) -> Option<[f64; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::constants::{BULLET_SWITCH_OUTLINE_RADIUS, MAX_BULLET_RAY_VOXELS};
 
     const BASE_BULLET_DAMAGE: f32 = 14.0;
 
@@ -816,5 +1041,106 @@ mod tests {
         assert!(!is_non_tnt_minecart("minecraft:tnt_minecart"));
         let push = compute_cart_push_impulse([15.0, -2.0, 0.0]).unwrap();
         assert!((push[0] - MINECART_SHOT_PUSH).abs() < 1e-9);
+    }
+
+    #[test]
+    fn wall_lever_allows_natural_eye_level_frontal_shots_both_ways() {
+        // Horizontal ADS shot (`d[1] = 0.0`) on dead-center `[0.5, 0.50, 0.375]` toggles both OFF->ON and ON->OFF!
+        assert!(evaluate_lever_shot(
+            "wall",
+            "south",
+            false,
+            [0.5, 0.50, 0.375],
+            [0.0, 0.0, -15.0],
+        ));
+        assert!(evaluate_lever_shot(
+            "wall",
+            "south",
+            true,
+            [0.5, 0.50, 0.375],
+            [0.0, 0.0, -15.0],
+        ));
+
+        // Standing player (`eye = 65.62`) shooting slightly downward (`dy = -1.2 / 15`) at a chest-level
+        // powered wall lever (`y_local = 0.36`) flips it OFF; slight upward shot (`dy = +1.5 / 15`) at an
+        // above-door unpowered lever (`y_local = 0.55`) flips it ON!
+        assert!(evaluate_lever_shot(
+            "wall",
+            "south",
+            true,
+            [0.5, 0.36, 0.375],
+            [0.0, -1.2, -15.0],
+        ));
+        assert!(evaluate_lever_shot(
+            "wall",
+            "south",
+            false,
+            [0.5, 0.55, 0.375],
+            [0.0, 1.5, -15.0],
+        ));
+    }
+
+    #[test]
+    fn outline_raycast_catches_no_collision_buttons_and_levers_before_wall() {
+        // South-facing unpowered button in `[10, 64, 6]` mounted on wall `[10, 64, 5]`:
+        let button_boxes = [[5.0 / 16.0, 6.0 / 16.0, 0.0, 11.0 / 16.0, 10.0 / 16.0, 2.0 / 16.0]];
+        let seg_a = [10.50, 64.50, 12.0];
+        let seg_b = [10.50, 64.50, 6.0]; // Engine `ProjWorld::clip` impact on wall behind button
+
+        let voxels = collect_segment_voxels(seg_a, seg_b, MAX_BULLET_RAY_VOXELS);
+        assert_eq!(voxels.first().copied(), Some([10, 64, 12]));
+        assert_eq!(voxels.last().copied(), Some([10, 64, 6]));
+        assert!(!voxels.contains(&[10, 64, 5]));
+
+        let hit = intersect_segment_with_outline_boxes(
+            [10, 64, 6],
+            &button_boxes,
+            seg_a,
+            seg_b,
+            BULLET_SWITCH_OUTLINE_RADIUS,
+        )
+        .expect("bullet must hit button outline before wall");
+        assert!(hit.t < 1.0, "hit.t={}", hit.t);
+        assert_eq!(hit.face, [0, 0, 1]);
+        assert!((hit.local_hit[2] - 0.125).abs() < 1e-6);
+
+        // Missing 3 pixels to the left of the button (`x = 10.15`) must NOT trigger the button!
+        let miss = intersect_segment_with_outline_boxes(
+            [10, 64, 6],
+            &button_boxes,
+            [10.15, 64.50, 12.0],
+            [10.15, 64.50, 6.0],
+            BULLET_SWITCH_OUTLINE_RADIUS,
+        );
+        assert_eq!(miss, None);
+
+        // South-facing wall lever `[5/16, 4/16, 0.0, 11/16, 12/16, 6/16]`:
+        let lever_boxes = [[5.0 / 16.0, 4.0 / 16.0, 0.0, 11.0 / 16.0, 12.0 / 16.0, 6.0 / 16.0]];
+        let lhit = intersect_segment_with_outline_boxes(
+            [10, 64, 6],
+            &lever_boxes,
+            [10.50, 64.60, 14.0],
+            [10.50, 64.60, 6.0],
+            BULLET_SWITCH_OUTLINE_RADIUS,
+        )
+        .expect("bullet must hit lever outline");
+        assert_eq!(lhit.face, [0, 0, 1]);
+        assert!((lhit.local_hit[2] - 0.375).abs() < 1e-6);
+        assert!(evaluate_lever_shot(
+            "wall",
+            "south",
+            false,
+            lhit.local_hit,
+            [0.0, 0.0, -8.0],
+        ));
+
+        // Mid-segment hit (`z = 16.375`) along a `15.0`-block bullet step `[10.5, 64.5, 20.0] -> [10.5, 64.5, 5.0]`
+        // has zero distance to the segment!
+        let d2 = point_to_segment_dist_sq(
+            [10.5, 64.5, 16.375],
+            [10.5, 64.5, 20.0],
+            [10.5, 64.5, 5.0],
+        );
+        assert!(d2 < 1e-12, "d2={d2}");
     }
 }

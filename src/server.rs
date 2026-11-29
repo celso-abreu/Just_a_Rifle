@@ -14,10 +14,15 @@ use mod_api::{
     XpRepairRatioEvent,
 };
 
-use crate::ballistics::{compute_grazing_ricochet, compute_voxel_ray_exit};
+use crate::ballistics::{
+    compute_grazing_ricochet, compute_voxel_ray_exit, point_to_segment_dist_sq,
+};
 use crate::constants::*;
 use crate::exploration::{distance_3d, grant_mod_criterion, record_bullet_shot};
 use crate::skin::{default_skin_for_uuid, parse_mojang_skin_property};
+use crate::world_fx::{
+    find_first_no_collision_target_hit, handle_bullet_no_collision_impact, NoCollisionTargetHit,
+};
 use crate::{
     is_point_in_water, RifleAcousticSync, RifleInput, RifleSkinSync, RifleSync,
     RifleThirdPersonSync, AIMING, AIM_LAST_TICK, BUBBLE_KEY, BUBBLE_POP_KEY, CLIENT_RELOADING,
@@ -153,6 +158,7 @@ struct ActiveBullet {
     prev_pos: [f64; 3],
     in_water: bool,
     terminated: bool,
+    consumed: bool,
     leaf_pierces: u8,
     ricocheted: bool,
     whizzed_eids: [u32; 4],
@@ -681,6 +687,9 @@ pub(crate) fn find_active_bullet_ray(
     let active = ACTIVE_BULLETS.lock().unwrap();
     let mut best: Option<(f64, [f64; 3], [f64; 3])> = None;
     for b in active.iter() {
+        if b.consumed {
+            continue;
+        }
         let Some(vel) = b.entity.velocity(host) else {
             continue;
         };
@@ -689,10 +698,7 @@ pub(crate) fn find_active_bullet_ray(
             b.prev_pos[1] + vel[1],
             b.prev_pos[2] + vel[2],
         ];
-        let dx = end[0] - hit_at[0];
-        let dy = end[1] - hit_at[1];
-        let dz = end[2] - hit_at[2];
-        let d2 = dx * dx + dy * dy + dz * dz;
+        let d2 = point_to_segment_dist_sq(hit_at, b.prev_pos, end);
         if d2 <= 900.0 && best.is_none_or(|(best_d2, _, _)| d2 < best_d2) {
             best = Some((d2, b.prev_pos, vel));
         }
@@ -1333,10 +1339,7 @@ pub(crate) fn flush_bullet_flyby_on_impact(
             } else {
                 b.prev_pos
             };
-            let dx = end[0] - hit_at[0];
-            let dy = end[1] - hit_at[1];
-            let dz = end[2] - hit_at[2];
-            let d2 = dx * dx + dy * dy + dz * dz;
+            let d2 = point_to_segment_dist_sq(hit_at, b.prev_pos, end);
             if d2 <= 900.0 && best.is_none_or(|(_, best_d2)| d2 < best_d2) {
                 best = Some((idx, d2));
             }
@@ -1426,6 +1429,7 @@ fn register_spawned_bullet(
         prev_pos: pos0,
         in_water: starts_in_water,
         terminated: false,
+        consumed: false,
         leaf_pierces,
         ricocheted,
         whizzed_eids: inherited_whizzed,
@@ -1445,7 +1449,7 @@ fn find_matching_active_bullet(
     let active = ACTIVE_BULLETS.lock().unwrap();
     let mut best: Option<(usize, f64, ActiveBullet)> = None;
     for (i, b) in active.iter().enumerate() {
-        if b.terminated
+        if b.consumed
             || b.shooter_eid != owner_eid
             || b.in_water
             || (require_unricocheted && b.ricocheted)
@@ -1459,10 +1463,7 @@ fn find_matching_active_bullet(
             b.prev_pos[1] + vel[1],
             b.prev_pos[2] + vel[2],
         ];
-        let dx = end[0] - hit_at[0];
-        let dy = end[1] - hit_at[1];
-        let dz = end[2] - hit_at[2];
-        let d2 = dx * dx + dy * dy + dz * dz;
+        let d2 = point_to_segment_dist_sq(hit_at, b.prev_pos, end);
         if d2 <= 900.0 && best.is_none_or(|(_, best_d2, _)| d2 < best_d2) {
             best = Some((i, d2, *b));
         }
@@ -1538,6 +1539,7 @@ pub(crate) fn try_perforate_thin_block_on_impact(
 
     if let Some(slot) = ACTIVE_BULLETS.lock().unwrap().get_mut(idx) {
         slot.terminated = true;
+        slot.consumed = true;
     }
     let next_pierces = parent.leaf_pierces.saturating_add(1);
     register_spawned_bullet(
@@ -1619,6 +1621,7 @@ pub(crate) fn try_ricochet_bullet_on_impact(
 
     if let Some(slot) = ACTIVE_BULLETS.lock().unwrap().get_mut(idx) {
         slot.terminated = true;
+        slot.consumed = true;
     }
     register_spawned_bullet(
         host,
@@ -1767,6 +1770,17 @@ pub(crate) fn consume_bullet_water_splash_on_impact(
     }
 }
 
+fn active_dimension_for_level(host: &dyn Host, _target: LevelRef) -> &'static str {
+    for dim in [DEFAULT_DIMENSION, "minecraft:the_nether", "minecraft:the_end"] {
+        if let Some(lvl) = host.level(dim)
+            && lvl.in_place(host)
+        {
+            return dim;
+        }
+    }
+    DEFAULT_DIMENSION
+}
+
 pub(crate) fn tick_active_bullets(host: &mut dyn ServerHost, now: u64) {
     let bullets = {
         let mut guard = ACTIVE_BULLETS.lock().unwrap();
@@ -1777,6 +1791,8 @@ pub(crate) fn tick_active_bullets(host: &mut dyn ServerHost, now: u64) {
     };
 
     let mut kept = Vec::with_capacity(bullets.len());
+    let mut midair_no_collision_hits: Vec<(EntityRef, &'static str, u32, NoCollisionTargetHit)> =
+        Vec::new();
     for mut b in bullets {
         if b.terminated || now.saturating_sub(b.spawn_tick) > 120 || !host.entity_is_valid(b.entity) {
             continue;
@@ -1825,6 +1841,12 @@ pub(crate) fn tick_active_bullets(host: &mut dyn ServerHost, now: u64) {
         } else {
             b.in_water = false;
             let seg_a = b.prev_pos;
+            if let Some(nc_hit) = find_first_no_collision_target_hit(host, level, seg_a, pos) {
+                let dim = active_dimension_for_level(host, level);
+                midair_no_collision_hits.push((b.entity, dim, b.shooter_eid, nc_hit));
+                kept.push(b);
+                continue;
+            }
             emit_segment_flybys(host, level, &mut b, seg_a, pos, None, false);
             let speed = (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
             if speed.is_finite() && speed > 1e-4 {
@@ -1846,9 +1868,24 @@ pub(crate) fn tick_active_bullets(host: &mut dyn ServerHost, now: u64) {
         kept.push(b);
     }
 
-    let mut guard = ACTIVE_BULLETS.lock().unwrap();
-    kept.append(&mut *guard);
-    *guard = kept;
+    {
+        let mut guard = ACTIVE_BULLETS.lock().unwrap();
+        kept.append(&mut *guard);
+        *guard = kept;
+    }
+
+    for (ent, dim, shooter_eid, nc_hit) in midair_no_collision_hits {
+        let eid = ent.id();
+        handle_bullet_no_collision_impact(host, dim, shooter_eid, nc_hit);
+        let _ = ent.discard(host);
+        let mut guard = ACTIVE_BULLETS.lock().unwrap();
+        for slot in guard.iter_mut() {
+            if slot.entity.id() == eid {
+                slot.terminated = true;
+                slot.consumed = true;
+            }
+        }
+    }
 }
 
 /// Reads the Winchester strictly from the player's currently selected hotbar slot (`0..9`).
