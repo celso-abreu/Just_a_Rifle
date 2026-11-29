@@ -19,7 +19,7 @@ use mod_api::{
     AttachmentType, ClientHost, ENTITY_ITEMS, EntityInteractEvent, EntityRef, EntityUuid,
     EquipmentSlot, Hand, Holder, Host, HostSide, HostTransaction, ITEM_STACKS, InteractionResult,
     ItemResource, ItemStack, LevelRef, LivingEquipmentChangeEvent, PlayerRef,
-    RenderLivingPostEvent, ResourceHandler, ServerHost, SoundSource, StackList, VarInt,
+    RenderLivingPostEvent, ServerHost, SoundSource, StackList, VarInt,
 };
 
 use crate::constants::*;
@@ -294,7 +294,7 @@ fn is_valid_saddled_scabbard_mount(host: &dyn ServerHost, mount_ent: EntityRef) 
     let Some(liv) = host.living(mount_ent) else {
         return false;
     };
-    if !liv.is_alive(host).unwrap_or(false) || liv.is_baby(host).unwrap_or(false) {
+    if !liv.alive(host).unwrap_or(false) || liv.baby(host).unwrap_or(false) {
         return false;
     }
     liv.equipment(host, EquipmentSlot::Saddle).is_some()
@@ -732,8 +732,8 @@ fn is_valid_tamed_pack_animal(host: &dyn ServerHost, ent: EntityRef) -> bool {
     let Some(liv) = host.living(ent) else {
         return false;
     };
-    liv.is_alive(host).unwrap_or(false)
-        && !liv.is_baby(host).unwrap_or(false)
+    liv.alive(host).unwrap_or(false)
+        && !liv.baby(host).unwrap_or(false)
         && liv.is_tamed(host).unwrap_or(false)
 }
 
@@ -1268,7 +1268,7 @@ pub(crate) fn spook_nearby_untamed_equines(
             continue;
         };
         // Tamed mounts, owned animals, and any ridden animals stay steady under gunfire.
-        if !liv.is_alive(host).unwrap_or(false)
+        if !liv.alive(host).unwrap_or(false)
             || liv.is_tamed(host).unwrap_or(false)
             || liv.owner(host).is_some()
             || ent.passengers(host).is_some_and(|p| !p.is_empty())

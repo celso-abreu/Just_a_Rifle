@@ -501,16 +501,18 @@ impl Hooks for Mod {
                 let is_own_mount =
                     is_shooter_own_mount(host, effective_owner, victim_id, recorded_mount_eid);
                 if is_own_mount {
-                    spawn_mount_passthrough_bullet(
-                        host,
-                        event.dimension,
-                        event.projectile,
-                        victim_id,
-                        effective_owner,
-                        event.at,
-                        bullet_ray,
-                        now,
-                    );
+                    if let Some(mount_ent) = host.entity(victim_id) {
+                        spawn_mount_passthrough_bullet(
+                            host,
+                            level,
+                            event.projectile,
+                            effective_owner,
+                            mount_ent,
+                            event.at,
+                        );
+                    } else if let Some(proj) = host.entity(event.projectile) {
+                        let _ = proj.discard(host);
+                    }
                     return Flow::Cancel;
                 }
 

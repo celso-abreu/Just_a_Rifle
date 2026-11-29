@@ -743,6 +743,7 @@ pub(crate) fn tick_player_sprints(host: &mut dyn ServerHost, now: u64) {
 pub(crate) struct ActiveBulletRay {
     pub(crate) shooter_eid: u32,
     pub(crate) shooter_mount_eid: u32,
+    pub(crate) was_mounted_moving: bool,
     pub(crate) origin: [f64; 3],
     pub(crate) dir: [f64; 3],
 }
@@ -769,6 +770,7 @@ pub(crate) fn find_active_bullet_ray(
         return Some(ActiveBulletRay {
             shooter_eid: b.shooter_eid,
             shooter_mount_eid: b.shooter_mount_eid,
+            was_mounted_moving: b.was_mounted_moving,
             origin: b.prev_pos,
             dir,
         });
@@ -792,6 +794,7 @@ pub(crate) fn find_active_bullet_ray(
                 ActiveBulletRay {
                     shooter_eid: b.shooter_eid,
                     shooter_mount_eid: b.shooter_mount_eid,
+                    was_mounted_moving: b.was_mounted_moving,
                     origin: b.prev_pos,
                     dir: vel,
                 },
