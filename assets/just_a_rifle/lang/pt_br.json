@@ -6,6 +6,7 @@
   "itemGroup.just_a_rifle.main": "Just a Rifle",
   "key.just_a_rifle.reload": "Recarregar rifle",
   "key.just_a_rifle.inspect": "Inspecionar rifle",
+  "key.just_a_rifle.scabbard": "Coldre de sela (guardar/sacar)",
   "subtitles.just_a_rifle.winchester_fire": "Disparo de Winchester 1873",
   "subtitles.just_a_rifle.winchester_lever": "Alavanca da Winchester ciclada",
   "subtitles.just_a_rifle.winchester_cock": "Cão da Winchester armado",
@@ -29,6 +30,7 @@
   "tooltip.just_a_rifle.winchester.ammo": "Tubo Carregador: %s/%s · Reserva: %s",
   "tooltip.just_a_rifle.winchester.stats": "14 Dano (21 Cabeça) · 120 DPM · Queda >40m",
   "tooltip.just_a_rifle.winchester.controls": "[%s] Mirar · [%s] Recarregar · [%s] Inspecionar · [%s] Costas",
+  "tooltip.just_a_rifle.winchester.cavalry": "[%s] Coldre de Sela · Alforje de Munição",
   "tooltip.just_a_rifle.cartridge.caliber": ".44-40 Winchester Fogo Central",
   "tooltip.just_a_rifle.cartridge.usage": "Pressione [%s] com a Winchester 1873 · 1,5× Tiro na Cabeça",
 
@@ -147,5 +149,7 @@
   "advancements.just_a_rifle.sheriff.title": "Lei da Fronteira",
   "advancements.just_a_rifle.sheriff.description": "Derrote um Saqueador ou outro Illager com um disparo de Winchester 1873",
   "advancements.just_a_rifle.long_shot.title": "Atirador de Elite",
-  "advancements.just_a_rifle.long_shot.description": "Abata um monstro hostil com a Winchester 1873 a pelo menos 60 blocos de distância"
+  "advancements.just_a_rifle.long_shot.description": "Abata um monstro hostil com a Winchester 1873 a pelo menos 60 blocos de distância",
+  "advancements.just_a_rifle.rough_rider.title": "Cavalaria da Fronteira",
+  "advancements.just_a_rifle.rough_rider.description": "Abata um monstro hostil com a Winchester 1873 montado em movimento"
 }

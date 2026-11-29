@@ -6,6 +6,7 @@
   "itemGroup.just_a_rifle.main": "Just a Rifle",
   "key.just_a_rifle.reload": "Reload rifle",
   "key.just_a_rifle.inspect": "Inspect rifle",
+  "key.just_a_rifle.scabbard": "Saddle scabbard (stow/draw)",
   "subtitles.just_a_rifle.winchester_fire": "Winchester 1873 fires",
   "subtitles.just_a_rifle.winchester_lever": "Winchester lever cycles",
   "subtitles.just_a_rifle.winchester_cock": "Winchester hammer cocks",
@@ -29,6 +30,7 @@
   "tooltip.just_a_rifle.winchester.ammo": "Tube Magazine: %s/%s · Reserve: %s",
   "tooltip.just_a_rifle.winchester.stats": "14 Dmg (21 Headshot) · 120 RPM · >40m Falloff",
   "tooltip.just_a_rifle.winchester.controls": "[%s] Aim · [%s] Reload · [%s] Inspect · [%s] Sling",
+  "tooltip.just_a_rifle.winchester.cavalry": "[%s] Saddle Scabbard · Pack-Mule Resupply",
   "tooltip.just_a_rifle.cartridge.caliber": ".44-40 Winchester Center Fire",
   "tooltip.just_a_rifle.cartridge.usage": "Press [%s] with Winchester 1873 to load · 1.5× Headshot",
 
@@ -147,5 +149,7 @@
   "advancements.just_a_rifle.sheriff.title": "Frontier Lawman",
   "advancements.just_a_rifle.sheriff.description": "Defeat a Pillager or fellow Illager with a Winchester 1873 shot",
   "advancements.just_a_rifle.long_shot.title": "Sharpshooter",
-  "advancements.just_a_rifle.long_shot.description": "Fell a hostile monster with the Winchester 1873 from at least 60 blocks away"
+  "advancements.just_a_rifle.long_shot.description": "Fell a hostile monster with the Winchester 1873 from at least 60 blocks away",
+  "advancements.just_a_rifle.rough_rider.title": "Rough Rider",
+  "advancements.just_a_rifle.rough_rider.description": "Fell a hostile monster with a Winchester 1873 shot while riding a mount in motion"
 }

@@ -1,0 +1,27 @@
+{
+  "parent": "just_a_rifle:full_tube",
+  "display": {
+    "icon": {
+      "id": "minecraft:saddle",
+      "count": 1
+    },
+    "title": {
+      "translate": "advancements.just_a_rifle.rough_rider.title"
+    },
+    "description": {
+      "translate": "advancements.just_a_rifle.rough_rider.description"
+    },
+    "frame": "goal",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "mounted_monster_kill": {
+      "trigger": "just_a_rifle:rough_rider"
+    }
+  },
+  "rewards": {
+    "experience": 75
+  }
+}

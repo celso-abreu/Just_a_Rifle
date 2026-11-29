@@ -17,6 +17,11 @@ use mod_api::{
 use crate::ballistics::{
     compute_grazing_ricochet, compute_voxel_ray_exit, non_zero_velocity, point_to_segment_dist_sq,
 };
+use crate::cavalry::{
+    compute_cavalry_spread, compute_ray_aabb_exit_distance, handle_scabbard_key_action,
+    has_pack_animal_cartridge, player_mount_motion, reset_server_cavalry_state,
+    spook_nearby_untamed_equines, take_pack_animal_cartridge,
+};
 use crate::constants::*;
 use crate::exploration::{distance_3d, grant_mod_criterion, record_bullet_shot};
 use crate::skin::{default_skin_for_uuid, parse_mojang_skin_property};
@@ -70,6 +75,7 @@ pub(crate) fn reset_server_state() {
     BARREL_HEAT.lock().unwrap().clear();
     PENDING_BUTTON_RELEASES.lock().unwrap().clear();
     PLAYER_SPRINT_SYNC.lock().unwrap().clear();
+    reset_server_cavalry_state();
 }
 
 pub(crate) fn schedule_button_followup(
@@ -169,7 +175,9 @@ pub(crate) fn step_barrel_heat(current_heat: f32, dt_ticks: u64) -> f32 {
 struct ActiveBullet {
     entity: EntityRef,
     shooter_eid: u32,
+    shooter_mount_eid: u32,
     shooter_uuid: u128,
+    was_mounted_moving: bool,
     origin: [f64; 3],
     prev_pos: [f64; 3],
     last_vel: [f64; 3],
@@ -555,9 +563,34 @@ pub(crate) fn on_rifle_input(
             let _ = cancel_reload_session(host, player);
         }
         ACTION_SKIN_REQUEST => sync_player_skin(host, player),
+        ACTION_SCABBARD => handle_scabbard_key_action(host, player),
         _ => {}
     }
     Ok(())
+}
+
+pub(crate) fn cancel_reload_for_cavalry(host: &mut dyn ServerHost, player: mod_api::PlayerRef) {
+    let _ = cancel_reload_session(host, player);
+}
+
+pub(crate) fn held_rifle_for_cavalry(
+    host: &mut dyn ServerHost,
+    player: mod_api::PlayerRef,
+) -> Option<(u32, ItemStack)> {
+    held_rifle(host, player)
+}
+
+pub(crate) fn send_sync_for_cavalry(
+    host: &mut dyn ServerHost,
+    player: mod_api::PlayerRef,
+    kind: i32,
+    rounds_now: u32,
+) {
+    send_sync(host, player, kind, rounds_now);
+}
+
+pub(crate) fn shot_pitch_jitter_for_cavalry(now: u64, uuid: u128) -> f32 {
+    shot_pitch_jitter(now, uuid)
 }
 
 fn send_sync(host: &mut dyn ServerHost, player: mod_api::PlayerRef, kind: i32, rounds_now: u32) {
@@ -662,7 +695,9 @@ pub(crate) fn tick_player_sprints(host: &mut dyn ServerHost, now: u64) {
         }
 
         let holding = held_rifle(host, player).is_some();
-        let sprinting = holding && player.entity().is_sprinting(host).unwrap_or(false);
+        let sprinting = holding
+            && !player.entity().is_passenger(host).unwrap_or(false)
+            && player.entity().is_sprinting(host).unwrap_or(false);
         let was_sprinting = prev.is_some_and(|st| st.sprinting);
         let heartbeat_due = sprinting
             && prev.is_none_or(|st| now.saturating_sub(st.last_broadcast_tick) >= 20);
@@ -707,6 +742,7 @@ pub(crate) fn tick_player_sprints(host: &mut dyn ServerHost, now: u64) {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ActiveBulletRay {
     pub(crate) shooter_eid: u32,
+    pub(crate) shooter_mount_eid: u32,
     pub(crate) origin: [f64; 3],
     pub(crate) dir: [f64; 3],
 }
@@ -732,6 +768,7 @@ pub(crate) fn find_active_bullet_ray(
         let dir = non_zero_velocity(Some(b.effective_velocity(host)), fallback_disp);
         return Some(ActiveBulletRay {
             shooter_eid: b.shooter_eid,
+            shooter_mount_eid: b.shooter_mount_eid,
             origin: b.prev_pos,
             dir,
         });
@@ -754,6 +791,7 @@ pub(crate) fn find_active_bullet_ray(
                 d2,
                 ActiveBulletRay {
                     shooter_eid: b.shooter_eid,
+                    shooter_mount_eid: b.shooter_mount_eid,
                     origin: b.prev_pos,
                     dir: vel,
                 },
@@ -1437,11 +1475,14 @@ pub(crate) fn flush_bullet_flyby_on_impact(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn register_spawned_bullet(
     host: &mut dyn ServerHost,
     entity: EntityRef,
     shooter_eid: u32,
+    shooter_mount_eid: u32,
     shooter_uuid: u128,
+    was_mounted_moving: bool,
     origin: [f64; 3],
     muzzle_in_water: bool,
     leaf_pierces: u8,
@@ -1489,7 +1530,9 @@ fn register_spawned_bullet(
     active.push(ActiveBullet {
         entity,
         shooter_eid,
+        shooter_mount_eid,
         shooter_uuid,
+        was_mounted_moving,
         origin,
         prev_pos: pos0,
         last_vel: effective_vel,
@@ -1636,7 +1679,9 @@ pub(crate) fn try_perforate_thin_block_on_impact(
         host,
         child_ent,
         effective_owner,
+        parent.shooter_mount_eid,
         parent.shooter_uuid,
+        parent.was_mounted_moving,
         parent.origin,
         false,
         next_pierces,
@@ -1650,6 +1695,7 @@ pub(crate) fn try_perforate_thin_block_on_impact(
             effective_owner,
             parent.shooter_uuid,
             parent.origin,
+            parent.was_mounted_moving,
             now,
         );
     }
@@ -1733,7 +1779,9 @@ pub(crate) fn try_ricochet_bullet_on_impact(
         host,
         child_ent,
         effective_owner,
+        parent.shooter_mount_eid,
         parent.shooter_uuid,
+        parent.was_mounted_moving,
         parent.origin,
         false,
         parent.leaf_pierces,
@@ -1747,10 +1795,134 @@ pub(crate) fn try_ricochet_bullet_on_impact(
             effective_owner,
             parent.shooter_uuid,
             parent.origin,
+            parent.was_mounted_moving,
             now,
         );
     }
     true
+}
+
+/// Continues a `.44-40` bullet cleanly past the shooter's own mount (`vehicle`) if `projectile_impact`
+/// ever intercepts the mount's bounding box when firing sharply downward/forward from the saddle.
+pub(crate) fn spawn_mount_passthrough_bullet(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    projectile_eid: u32,
+    owner_eid: u32,
+    mount_ent: EntityRef,
+    hit_at: [f64; 3],
+) {
+    let now = SERVER_TICKS.load(Ordering::Relaxed);
+    if let Some(proj) = host.entity(projectile_eid) {
+        let _ = proj.discard(host);
+    }
+    let Some((idx, parent)) =
+        find_matching_active_bullet(host, Some(projectile_eid), owner_eid, hit_at, false, false)
+    else {
+        return;
+    };
+    let effective_owner = if owner_eid != 0 {
+        owner_eid
+    } else {
+        parent.shooter_eid
+    };
+    if effective_owner == 0 {
+        return;
+    }
+
+    let vel = non_zero_velocity(
+        Some(parent.effective_velocity(host)),
+        [
+            hit_at[0] - parent.prev_pos[0],
+            hit_at[1] - parent.prev_pos[1],
+            hit_at[2] - parent.prev_pos[2],
+        ],
+    );
+    let speed = (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
+    if !speed.is_finite() || speed < 1e-4 {
+        return;
+    }
+    let dir = [vel[0] / speed, vel[1] / speed, vel[2] / speed];
+
+    let exit_pos = if let Some(mbox) = mount_ent.bounding_box(host)
+        && let Some(t_exit) =
+            compute_ray_aabb_exit_distance(parent.prev_pos, dir, mbox, MOUNT_BORE_CLEARANCE_INFLATE)
+    {
+        let step = (t_exit + 0.06).min(MOUNT_BORE_CLEARANCE_MAX_DIST + 0.2);
+        [
+            parent.prev_pos[0] + dir[0] * step,
+            parent.prev_pos[1] + dir[1] * step,
+            parent.prev_pos[2] + dir[2] * step,
+        ]
+    } else {
+        [
+            hit_at[0] + dir[0] * 0.45,
+            hit_at[1] + dir[1] * 0.45,
+            hit_at[2] + dir[2] * 0.45,
+        ]
+    };
+
+    if !level.line_of_sight(host, parent.prev_pos, exit_pos).unwrap_or(false) {
+        if let Some(slot) = ACTIVE_BULLETS.lock().unwrap().get_mut(idx) {
+            slot.terminated = true;
+            slot.consumed = true;
+        }
+        return;
+    }
+
+    let Some(owner_ent) = host.entity(effective_owner) else {
+        return;
+    };
+    let Ok(bullet_id) = Identifier::parse(BULLET) else {
+        return;
+    };
+    let Some(item) = host.item_key(&bullet_id) else {
+        return;
+    };
+    let Some(carried) = ItemStack::new(item, 1) else {
+        return;
+    };
+    let owner_living = LivingRef::new(owner_ent);
+    let Some(child) =
+        host.spawn_projectile_from_rotation(owner_living, &bullet_id, &carried, 0.0, 0.0, 0.0)
+    else {
+        return;
+    };
+    let child_ent = child.entity();
+    let child_rot = parent.effective_rotation(host);
+    if !child_ent.teleport_to(host, exit_pos, child_rot) || !child_ent.set_velocity(host, vel) {
+        let _ = child_ent.discard(host);
+        return;
+    }
+
+    if let Some(slot) = ACTIVE_BULLETS.lock().unwrap().get_mut(idx) {
+        slot.terminated = true;
+        slot.consumed = true;
+    }
+    register_spawned_bullet(
+        host,
+        child_ent,
+        effective_owner,
+        mount_ent.id(),
+        parent.shooter_uuid,
+        parent.was_mounted_moving,
+        parent.origin,
+        false,
+        parent.leaf_pierces,
+        parent.ricocheted,
+        parent.whizzed_eids,
+        now,
+    );
+    if parent.shooter_uuid != 0 {
+        record_bullet_shot(
+            child_ent.id(),
+            effective_owner,
+            parent.shooter_uuid,
+            parent.origin,
+            parent.was_mounted_moving,
+            now,
+        );
+    }
 }
 
 /// Steps post-shot barrel heat cooling, rising muzzle smoke wisps after sustained rapid fire,
@@ -2041,38 +2213,57 @@ fn held_rifle(host: &mut dyn ServerHost, player: mod_api::PlayerRef) -> Option<(
 }
 
 fn has_cartridge(host: &mut dyn ServerHost, player: mod_api::PlayerRef) -> bool {
-    let Some(slots) = player.inventory_slots(host) else {
-        return false;
-    };
-    slots
-        .into_iter()
-        .any(|(_, stack)| stack.item().id(host).to_string() == CARTRIDGE && stack.count() > 0)
+    if let Some(slots) = player.inventory_slots(host)
+        && slots
+            .into_iter()
+            .any(|(_, stack)| stack.item().id(host).to_string() == CARTRIDGE && stack.count() > 0)
+    {
+        return true;
+    }
+    has_pack_animal_cartridge(host, player)
 }
 
 fn take_cartridge(host: &mut dyn ServerHost, player: mod_api::PlayerRef) -> bool {
-    let Some(slots) = player.inventory_slots(host) else {
-        return false;
-    };
-    for (slot, stack) in slots {
-        if stack.item().id(host).to_string() != CARTRIDGE {
-            continue;
-        }
-        let count = stack.count();
-        let write = if count > 1 {
-            let mut rest = stack;
-            if rest.set_count(count - 1).is_err() {
-                return false;
+    if let Some(slots) = player.inventory_slots(host) {
+        for (slot, stack) in slots {
+            if stack.item().id(host).to_string() != CARTRIDGE {
+                continue;
             }
-            Some(rest)
-        } else {
-            None
-        };
-        return player.set_inventory_slot(host, slot, write).is_ok();
+            let count = stack.count();
+            let write = if count > 1 {
+                let mut rest = stack;
+                if rest.set_count(count - 1).is_err() {
+                    return false;
+                }
+                Some(rest)
+            } else {
+                None
+            };
+            return player.set_inventory_slot(host, slot, write).is_ok();
+        }
     }
-    false
+    take_pack_animal_cartridge(host, player)
 }
 
 fn compute_spread(host: &dyn ServerHost, player: mod_api::PlayerRef, now: u64) -> f32 {
+    let (held, last_seen) = AIM_TICKS
+        .lock()
+        .unwrap()
+        .get(&player.uuid())
+        .copied()
+        .unwrap_or((0, 0));
+    let ads_blend = if held <= 0 || now.saturating_sub(last_seen) > 2 {
+        0.0
+    } else if held >= ADS_SETTLE_TICKS {
+        1.0
+    } else {
+        (held as f32) / (ADS_SETTLE_TICKS as f32)
+    };
+
+    if let Some((_, _, mount_speed_bps)) = player_mount_motion(host, player) {
+        return compute_cavalry_spread(mount_speed_bps, ads_blend);
+    }
+
     let entity = player.entity();
     let crouching = entity.is_crouching(host).unwrap_or(false);
     let sprinting = entity.is_sprinting(host).unwrap_or(false);
@@ -2089,14 +2280,7 @@ fn compute_spread(host: &dyn ServerHost, player: mod_api::PlayerRef, now: u64) -
     } else {
         SPREAD_HIP_STAND
     };
-
-    let (held, last_seen) = AIM_TICKS
-        .lock()
-        .unwrap()
-        .get(&player.uuid())
-        .copied()
-        .unwrap_or((0, 0));
-    if held <= 0 || now.saturating_sub(last_seen) > 2 {
+    if ads_blend <= 0.0 {
         return hip;
     }
 
@@ -2107,13 +2291,7 @@ fn compute_spread(host: &dyn ServerHost, player: mod_api::PlayerRef, now: u64) -
     } else {
         SPREAD_ADS_STAND
     };
-
-    if held >= ADS_SETTLE_TICKS {
-        ads
-    } else {
-        let frac = (held as f32) / (ADS_SETTLE_TICKS as f32);
-        hip + (ads - hip) * frac
-    }
+    hip + (ads - hip) * ads_blend
 }
 
 fn fire_rifle(
@@ -2182,6 +2360,11 @@ fn fire_rifle(
     let Some(carried) = ItemStack::new(item, 1) else {
         return;
     };
+    let mount_info = player_mount_motion(host, player);
+    let shooter_mount_eid = mount_info.map_or(0, |(m, _, _)| m.id());
+    let was_mounted_moving = mount_info
+        .is_some_and(|(_, is_liv, bps)| is_liv && bps >= ROUGH_RIDER_MIN_MOUNT_BPS);
+
     let owner = LivingRef::new(player.entity());
     let spread = compute_spread(host, player, now);
     let Some(shot) =
@@ -2191,8 +2374,9 @@ fn fire_rifle(
     };
     let shot_ent = shot.entity();
     // Align the rifle bore with the shooter's iron-sight line (`eye.y - 0.02` rather than
-    // `ThrowableItemProjectile`'s `eye.y - 0.10` snowball drop) so close-range ADS shots hit
-    // compact `4`-texel buttons and lever handles dead-on.
+    // `ThrowableItemProjectile`'s `eye.y - 0.10` snowball drop), and when riding a mount, clear
+    // the mount's head/neck AABB along the bore (when unobstructed by blocks) so forward/downward
+    // cavalry shots never strike the rider's own horse while still hitting close targets beyond it.
     if let Some(eye) = frame
         .as_ref()
         .map(|f| f.eye)
@@ -2200,7 +2384,37 @@ fn fire_rifle(
     {
         let pre_vel = shot_ent.velocity(host);
         let pre_rot = shot_ent.rotation(host);
-        if shot_ent.teleport_to(host, [eye[0], eye[1] - 0.02, eye[2]], pre_rot)
+        let bore_start = [eye[0], eye[1] - 0.02, eye[2]];
+        let mut spawn_pos = bore_start;
+        if let (Some((mount_ent, _, _)), Some(v)) = (mount_info, pre_vel)
+            && let Some(mbox) = mount_ent.bounding_box(host)
+            && let Some(t_exit) = compute_ray_aabb_exit_distance(
+                bore_start,
+                v,
+                mbox,
+                MOUNT_BORE_CLEARANCE_INFLATE,
+            )
+        {
+            let vlen = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            if vlen > 1e-4 {
+                let step = (t_exit + 0.06).min(MOUNT_BORE_CLEARANCE_MAX_DIST);
+                let cleared = [
+                    bore_start[0] + (v[0] / vlen) * step,
+                    bore_start[1] + (v[1] / vlen) * step,
+                    bore_start[2] + (v[2] / vlen) * step,
+                ];
+                let clear_los = frame
+                    .as_ref()
+                    .map(|f| f.level)
+                    .or_else(|| player.entity().level(host))
+                    .and_then(|lvl| lvl.line_of_sight(host, bore_start, cleared))
+                    .unwrap_or(false);
+                if clear_los {
+                    spawn_pos = cleared;
+                }
+            }
+        }
+        if shot_ent.teleport_to(host, spawn_pos, pre_rot)
             && let Some(v) = pre_vel
         {
             let _ = shot_ent.set_velocity(host, v);
@@ -2216,7 +2430,9 @@ fn fire_rifle(
         host,
         shot_ent,
         player.entity().id(),
+        shooter_mount_eid,
         uuid,
+        was_mounted_moving,
         shot_origin.unwrap_or([0.0; 3]),
         muzzle_in_water,
         0,
@@ -2230,7 +2446,14 @@ fn fire_rifle(
         .or_else(|| player.entity().eye_position(host))
         .or_else(|| player.entity().position(host))
     {
-        record_bullet_shot(shot.entity().id(), player.entity().id(), uuid, origin, now);
+        record_bullet_shot(
+            shot.entity().id(),
+            player.entity().id(),
+            uuid,
+            origin,
+            was_mounted_moving,
+            now,
+        );
     }
 
     // Emit Sculk/Warden `minecraft:projectile_shoot` vibration attributed directly to the shooter.
@@ -2312,6 +2535,7 @@ fn fire_rifle(
         play_world_sound(host, player, SND_THUMP, 1.15, 1.0 + 0.022 * j);
         if let Some(ref f) = frame {
             probe_and_broadcast_shot_acoustics(host, player, f.muzzle, f.level);
+            spook_nearby_untamed_equines(host, f.level, player, f.muzzle, now);
         }
     }
     if let Some(ref f) = frame {
@@ -2333,7 +2557,9 @@ fn start_reload(host: &mut dyn ServerHost, player: mod_api::PlayerRef) {
     if is_player_reloading(uuid) {
         return;
     }
-    if player.entity().is_sprinting(host).unwrap_or(false) {
+    if !player.entity().is_passenger(host).unwrap_or(false)
+        && player.entity().is_sprinting(host).unwrap_or(false)
+    {
         return;
     }
 
@@ -2395,7 +2621,8 @@ pub(crate) fn tick_reload_sessions(host: &mut dyn ServerHost, now: u64) {
         }
         session.last_step_tick = now;
 
-        let sprinting = entity.is_sprinting(host).unwrap_or(false);
+        let sprinting = !entity.is_passenger(host).unwrap_or(false)
+            && entity.is_sprinting(host).unwrap_or(false);
         let submerged = is_player_submerged_simple(host, player);
         let valid_rifle = held_rifle(host, player).filter(|(sel, _)| *sel == session.slot);
 

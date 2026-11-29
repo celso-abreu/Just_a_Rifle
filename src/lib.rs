@@ -10,11 +10,13 @@
 //! - `client_audio` — Tracked foley cancellation, indoor blast concussion & client sync handlers.
 //! - `hud`          — Western brass ammo HUD, headshot hitmarker, ADS vignette & rich tooltips.
 //! - `world_fx`     — Reactive world targets, TNT/foliage ballistics, bullet decals & casings.
-//! - `exploration`  — Structure chest loot, Illager `.44-40` drops & 14 mod advancements.
+//! - `cavalry`      — 3D saddle scabbards, pack-animal `.44-40` resupply & mounted gunplay.
+//! - `exploration`  — Structure chest loot, Illager `.44-40` drops & 15 mod advancements.
 //! - `server`       — Authoritative firing, barrel heat, foliage perforation & reload loop.
 
 mod arms;
 mod ballistics;
+mod cavalry;
 mod client_audio;
 mod constants;
 mod exploration;
@@ -34,16 +36,16 @@ use mod_api::{
     AnvilUpdateEvent, ArmPose, ArmPoseTransformEvent, BlockKey, CalculatePlayerTurnEvent,
     CameraPoseEvent, ClientHost, ClientResourcesReloadedEvent, ClientSetupEvent,
     ClientTickPreEvent, ComputeFovEvent, ContainerLootFilledEvent, CustomArmPose,
-    ExplosionInteraction, ExplosionSettings, Flow, FluidKey, GameRuleValue, GetArmPoseEvent,
-    GuiLayerPreEvent, GuiRenderPostEvent, Hand, HearsProjectileImpactsEvent, Hooks, Host, HostSide,
-    HumanoidPart, Identifier, ItemKey, ItemTooltipEvent, KeyConflictContext, KeyMappingPreEvent,
-    KeyRegistration, LevelHost, LevelRandomHost, LevelRef, LevelTickPostEvent,
-    LivingDamagePreEvent, LivingDeathEvent, LivingShieldBlockEvent, LootDropsEvent,
-    ModelBakingCompletedEvent, ParticleKey, ParticleOptions, PayloadId,
-    PlayLevelSoundAtPositionEvent, ProjectileImpactEvent, Registrar, RegistrationContext,
-    RenderFramePreEvent, RenderHandEvent, RenderPlayerPostEvent, ServerHost, ServerTickEvent,
-    ServerTickPhase, SettingChangedEvent, SoundSource, StandaloneModelsEvent,
-    SubmitCustomGeometryEvent, ToClient, ToServer, VarInt,
+    EntityInteractEvent, ExplosionInteraction, ExplosionSettings, Flow, FluidKey, GameRuleValue,
+    GetArmPoseEvent, GuiLayerPreEvent, GuiRenderPostEvent, Hand, HearsProjectileImpactsEvent,
+    Hooks, Host, HostSide, HumanoidPart, Identifier, InteractionResult, ItemKey, ItemTooltipEvent,
+    KeyConflictContext, KeyMappingPreEvent, KeyRegistration, LevelHost, LevelRandomHost, LevelRef,
+    LevelTickPostEvent, LivingDamagePreEvent, LivingDeathEvent, LivingEquipmentChangeEvent,
+    LivingShieldBlockEvent, LootDropsEvent, ModelBakingCompletedEvent, ParticleKey,
+    ParticleOptions, PayloadId, PlayLevelSoundAtPositionEvent, ProjectileImpactEvent, Registrar,
+    RegistrationContext, RenderFramePreEvent, RenderHandEvent, RenderLivingPostEvent,
+    RenderPlayerPostEvent, ServerHost, ServerTickEvent, ServerTickPhase, SettingChangedEvent,
+    SoundSource, StandaloneModelsEvent, SubmitCustomGeometryEvent, ToClient, ToServer, VarInt,
 };
 
 use crate::arms::{invalidate_skin_sprite_cache, PlayerArms};
@@ -52,6 +54,12 @@ use crate::ballistics::{
     evaluate_ballistics, is_non_tnt_minecart, is_ray_headshot_on_box, record_pending_impact,
     record_pending_shield_block, take_pending_impact, take_pending_shield_block,
     tick_pending_impacts,
+};
+use crate::cavalry::{
+    clear_client_cavalry_state, drop_scabbard_rifle_if_present, handle_mount_entity_interact,
+    handle_mount_equipment_change, is_shooter_own_mount, render_mount_saddle_scabbard,
+    step_gallop_phase, sync_client_scabbards_tick, tick_player_cavalry_state,
+    CLIENT_MOUNT_SPEED_CODE,
 };
 use crate::client_audio::{
     cancel_action_sound, clear_all_tracked_sounds, clear_remote_pose_tables, client_pitch_jitter,
@@ -66,6 +74,7 @@ use crate::exploration::{
     handle_living_death_advancements, is_tracked_rifle_bullet, on_container_loot_filled,
     on_loot_drops, record_bullet_entity_hit, reset_exploration_state, resolve_shooter_and_distance,
     resolve_shooter_eid_for_bullet, resolve_shot_origin_for_owner,
+    was_bullet_fired_mounted_moving,
 };
 use crate::hud::{
     count_local_reserve_ammo, render_gui_layer_pre, render_gui_post, render_item_tooltip,
@@ -78,8 +87,9 @@ use crate::pose::{
 use crate::server::{
     consume_bullet_water_splash_on_impact, emit_entity_ballistic_impact_sound,
     find_active_bullet_ray, flush_bullet_flyby_on_impact, on_rifle_input, prune_stale_server_maps,
-    reset_server_state, rounds, tick_active_bullets, tick_barrel_heat, tick_player_sprints,
-    tick_reload_sessions, tick_stone_button_releases, EntityImpactKind, Winchester,
+    reset_server_state, rounds, spawn_mount_passthrough_bullet, tick_active_bullets,
+    tick_barrel_heat, tick_player_sprints, tick_reload_sessions, tick_stone_button_releases,
+    EntityImpactKind, Winchester,
 };
 use crate::settings::{
     classify_incoming_level_sound, client_settings, mark_settings_dirty, mix_client_sound,
@@ -191,6 +201,9 @@ pub(crate) static HITMARKER_TIMER_BITS: AtomicU32 = AtomicU32::new(0);
 /// (`u32::MAX` = Creative `∞`).
 pub(crate) static LOCAL_ENTITY_ID: AtomicU32 = AtomicU32::new(0);
 pub(crate) static LOCAL_RESERVE_AMMO: AtomicU32 = AtomicU32::new(0);
+/// Server-synced `.44-40` cartridge reserve available in ridden or nearby (`<= 3.5` m) chested
+/// pack animals (`mule`, `donkey`, `llama`, `trader_llama`).
+pub(crate) static LOCAL_PACK_RESERVE_AMMO: AtomicU32 = AtomicU32::new(0);
 /// Packed 20 Hz cache of `local_offhand_rifle_status`: `0` = not slung, else
 /// `1 | ((chest_armored as u32) << 1) | (loaded_rounds << 2)` so `render_player_post` never
 /// queries entities/inventories across WASM on every `F5` or Inventory paperdoll frame.
@@ -412,6 +425,11 @@ impl Hooks for Mod {
                 .label("key.just_a_rifle.inspect")
                 .context(KeyConflictContext::InGame),
         );
+        r.register_key_mapping(
+            KeyRegistration::new(SCABBARD_MAPPING, "key.keyboard.g")
+                .label("key.just_a_rifle.scabbard")
+                .context(KeyConflictContext::InGame),
+        );
         let _ = POSE_HIP_READY.set(r.register_arm_pose(POSE_HIP_READY_ID, true, true));
         let _ = POSE_SPRINT_CARRY.set(r.register_arm_pose(POSE_SPRINT_CARRY_ID, true, true));
         let _ = POSE_LEVER_CYCLE.set(r.register_arm_pose(POSE_LEVER_CYCLE_ID, true, true));
@@ -478,6 +496,22 @@ impl Hooks for Mod {
                 };
                 if effective_owner != 0 && victim_id == effective_owner {
                     return Flow::Continue;
+                }
+                let recorded_mount_eid = bullet_ray.map_or(0, |r| r.shooter_mount_eid);
+                let is_own_mount =
+                    is_shooter_own_mount(host, effective_owner, victim_id, recorded_mount_eid);
+                if is_own_mount {
+                    spawn_mount_passthrough_bullet(
+                        host,
+                        event.dimension,
+                        event.projectile,
+                        victim_id,
+                        effective_owner,
+                        event.at,
+                        bullet_ray,
+                        now,
+                    );
+                    return Flow::Cancel;
                 }
 
                 if let Some(ray) = bullet_ray
@@ -694,7 +728,17 @@ impl Hooks for Mod {
                         victim_id as i32,
                         eval,
                     );
-                    record_bullet_entity_hit(victim_id, shooter.uuid(), dist, eval.is_headshot, now);
+                    let was_mounted_moving = bullet_ray
+                        .map(|r| r.was_mounted_moving)
+                        .unwrap_or_else(|| was_bullet_fired_mounted_moving(event.projectile, now));
+                    record_bullet_entity_hit(
+                        victim_id,
+                        shooter.uuid(),
+                        dist,
+                        eval.is_headshot,
+                        was_mounted_moving,
+                        now,
+                    );
 
                     if eval.is_headshot && let Some(crit) = CRIT_KEY.get().copied() {
                         let head_y = aabb.map_or(event.at[1], |b| {
@@ -839,7 +883,26 @@ impl Hooks for Mod {
         on_container_loot_filled(level, event);
     }
 
+    fn entity_interact(
+        &self,
+        host: HostSide<'_>,
+        event: &mut EntityInteractEvent<'_>,
+    ) -> Option<InteractionResult> {
+        handle_mount_entity_interact(host, event)
+    }
+
+    fn living_equipment_change(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut LivingEquipmentChangeEvent<'_>,
+    ) {
+        handle_mount_equipment_change(host, event);
+    }
+
     fn living_death(&self, host: &mut dyn ServerHost, event: &mut LivingDeathEvent<'_>) -> Flow {
+        if event.entity > 0 {
+            let _ = drop_scabbard_rifle_if_present(host, event.entity as u32);
+        }
         let now = SERVER_TICKS.load(Ordering::Relaxed);
         handle_living_death_advancements(host, event, now);
         Flow::Continue
@@ -996,8 +1059,10 @@ impl Hooks for Mod {
             CLIENT_RELOADING.store(false, Ordering::Relaxed);
             LOCAL_ENTITY_ID.store(0, Ordering::Relaxed);
             LOCAL_RESERVE_AMMO.store(0, Ordering::Relaxed);
+            LOCAL_PACK_RESERVE_AMMO.store(0, Ordering::Relaxed);
             LOCAL_OFFHAND_PACKED.store(0, Ordering::Relaxed);
             SLUNG_RIFLES.lock().unwrap().clear();
+            clear_client_cavalry_state();
             clear_remote_pose_tables();
             clear_world_effects();
             crate::ballistics::clear_all_pending_impacts();
@@ -1006,6 +1071,8 @@ impl Hooks for Mod {
             let mut anim = client_anim().lock().unwrap();
             anim.was_holding = false;
             anim.was_slung = false;
+            anim.gallop_dyn.reset(0.0);
+            anim.gallop_phase = 0.0;
             anim.action = ActionAnim::None;
             anim.skin_requested = false;
             return;
@@ -1024,6 +1091,7 @@ impl Hooks for Mod {
             .unwrap_or(0);
         LOCAL_ENTITY_ID.store(local_eid, Ordering::Relaxed);
         LOCAL_RESERVE_AMMO.store(count_local_reserve_ammo(host), Ordering::Relaxed);
+        sync_client_scabbards_tick(host, tick);
         if tick % 20 == 0 {
             prune_remote_client_tables(host, tick);
             SLUNG_RIFLES
@@ -1085,8 +1153,10 @@ impl Hooks for Mod {
                 anim.was_slung = false;
             }
 
-            // Smooth 20 Hz walk bobbing phase.
-            let target_walk = if holding && grounded_motion && horiz_speed > 0.015 {
+            // Smooth 20 Hz walk bobbing phase (disabled while mounted so footstep bob never stacks
+            // on top of 3-beat `evaluate_gallop_sway`).
+            let client_mounted = CLIENT_MOUNT_SPEED_CODE.load(Ordering::Relaxed) > 0;
+            let target_walk = if holding && !client_mounted && grounded_motion && horiz_speed > 0.015 {
                 (horiz_speed / 0.22).clamp(0.0, 1.45)
             } else {
                 0.0
@@ -1133,6 +1203,13 @@ impl Hooks for Mod {
         while host.consume_click(MOD_ID, INSPECT_MAPPING) {
             want_inspect = true;
         }
+        let mut want_scabbard = false;
+        while host.consume_click(MOD_ID, SCABBARD_MAPPING) {
+            want_scabbard = true;
+        }
+        if want_scabbard {
+            let _ = input.send(host, &RifleInput::simple(ACTION_SCABBARD));
+        }
 
         if !holding {
             PENDING_FIRE.store(false, Ordering::Relaxed);
@@ -1163,9 +1240,11 @@ impl Hooks for Mod {
             false
         };
 
-        let server_sprinting = tick < SERVER_LOCAL_SPRINT_UNTIL_TICK.load(Ordering::Relaxed);
+        let client_mounted = CLIENT_MOUNT_SPEED_CODE.load(Ordering::Relaxed) > 0;
+        let server_sprinting =
+            !client_mounted && tick < SERVER_LOCAL_SPRINT_UNTIL_TICK.load(Ordering::Relaxed);
         let mut sprint_latched = LOCAL_SPRINT_LATCH.load(Ordering::Relaxed);
-        if !forward_down || sneak_down {
+        if client_mounted || !forward_down || sneak_down {
             sprint_latched = false;
             SERVER_LOCAL_SPRINT_UNTIL_TICK.store(0, Ordering::Relaxed);
         } else if sprint_just_pressed
@@ -1315,6 +1394,7 @@ impl Hooks for Mod {
         let now = SERVER_TICKS.load(Ordering::Relaxed);
         tick_reload_sessions(host, now);
         tick_player_sprints(host, now);
+        tick_player_cavalry_state(host, now);
         tick_active_bullets(host, now);
         tick_barrel_heat(host, now);
         tick_stone_button_releases(host, now);
@@ -1363,6 +1443,7 @@ impl Hooks for Mod {
                 anim.aim_dyn.reset(0.0);
                 anim.recoil_dyn.reset(0.0);
                 anim.sprint_dyn.reset(0.0);
+                anim.gallop_dyn.reset(0.0);
                 anim.recoil_target_timer = None;
                 anim.cam_recoil_timer = None;
                 anim.jolt_timer = 0.0;
@@ -1380,6 +1461,20 @@ impl Hooks for Mod {
 
             let sprint_want = sprinting && !aiming_want && anim.action == ActionAnim::None;
             let _ = anim.sprint_dyn.step(dt, if sprint_want { 1.0 } else { 0.0 });
+
+            let speed_code = CLIENT_MOUNT_SPEED_CODE.load(Ordering::Relaxed);
+            let mount_bps = if speed_code == 0 {
+                0.0
+            } else {
+                (speed_code - 1) as f32 * 0.10
+            };
+            let gallop_target = if mount_bps >= 0.45 {
+                ((mount_bps - 0.35) / 6.8).clamp(0.0, 1.25)
+            } else {
+                0.0
+            };
+            let gallop_y = anim.gallop_dyn.step(dt, gallop_target);
+            anim.gallop_phase = step_gallop_phase(anim.gallop_phase, gallop_y, dt);
 
             anim.idle_time = (anim.idle_time + dt) % 600.0;
 
@@ -1858,6 +1953,10 @@ impl Hooks for Mod {
         draw.pop();
     }
 
+    fn render_living_post(&self, _host: &dyn ClientHost, event: &mut RenderLivingPostEvent<'_>) {
+        render_mount_saddle_scabbard(event);
+    }
+
     fn render_hand(&self, _: &dyn ClientHost, event: &mut RenderHandEvent<'_, '_>) -> Flow {
         let Some(rifle) = RIFLE_KEY.get().copied() else {
             return Flow::Continue;
@@ -1891,6 +1990,8 @@ impl Hooks for Mod {
             aim,
             kick,
             sprint_blend,
+            gallop_blend,
+            gallop_phase,
             ads_factor,
             crouch_factor,
             roll_sign,
@@ -1910,6 +2011,8 @@ impl Hooks for Mod {
                 anim.aim_dyn.y,
                 anim.recoil_dyn.y,
                 anim.sprint_dyn.y.clamp(0.0, 1.0),
+                anim.gallop_dyn.y.clamp(0.0, 1.35),
+                anim.gallop_phase,
                 anim.shot_ads_factor,
                 anim.shot_crouch_factor,
                 anim.shot_roll_sign,
@@ -1929,6 +2032,8 @@ impl Hooks for Mod {
             equip,
             kick,
             sprint_blend,
+            gallop_blend,
+            gallop_phase,
             ads_factor,
             crouch_factor,
             roll_sign,

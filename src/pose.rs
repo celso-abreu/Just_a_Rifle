@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 use mod_api::{BlockEntityDrawContext, ClientHost, EquipmentSlot, Hand, ModelRef, VarInt};
 
 use crate::arms::LimbModel;
+use crate::cavalry::evaluate_gallop_sway;
 use crate::constants::*;
 use crate::server::rounds;
 use crate::skin::ResolvedSkin;
@@ -126,6 +127,7 @@ pub(crate) struct ClientAnimState {
     pub(crate) aim_dyn: SecondOrder,
     pub(crate) recoil_dyn: SecondOrder,
     pub(crate) sprint_dyn: SecondOrder,
+    pub(crate) gallop_dyn: SecondOrder,
     pub(crate) action: ActionAnim,
     pub(crate) was_holding: bool,
     pub(crate) was_slung: bool,
@@ -133,6 +135,7 @@ pub(crate) struct ClientAnimState {
     pub(crate) hammer_uncocked: bool,
     pub(crate) walk_phase: f32,
     pub(crate) walk_speed: f32,
+    pub(crate) gallop_phase: f32,
     pub(crate) idle_time: f32,
     pub(crate) shot_ads_factor: f32,
     pub(crate) shot_crouch_factor: f32,
@@ -154,6 +157,7 @@ impl ClientAnimState {
             aim_dyn: SecondOrder::new(3.8, 0.88, 1.05, 0.0),
             recoil_dyn: SecondOrder::new(5.6, 0.60, 2.35, 0.0),
             sprint_dyn: SecondOrder::new(3.4, 0.90, 0.75, 0.0),
+            gallop_dyn: SecondOrder::new(3.2, 0.86, 0.65, 0.0),
             action: ActionAnim::None,
             was_holding: false,
             was_slung: false,
@@ -161,6 +165,7 @@ impl ClientAnimState {
             hammer_uncocked: false,
             walk_phase: 0.0,
             walk_speed: 0.0,
+            gallop_phase: 0.0,
             idle_time: 0.0,
             shot_ads_factor: 1.0,
             shot_crouch_factor: 1.0,
@@ -267,6 +272,8 @@ pub(crate) fn evaluate_weapon_pose(
     roll_sign: f32,
     walk_phase: f32,
     walk_speed: f32,
+    gallop_blend: f32,
+    gallop_phase: f32,
     idle_time: f32,
     sway_mul: f32,
     hammer_uncocked: bool,
@@ -291,6 +298,15 @@ pub(crate) fn evaluate_weapon_pose(
         - (walk_phase * 2.0).sin().abs() * 0.011 * walk_speed * sway_scale;
     gun_rot[0] += (idle_time * 1.75 + 0.6).cos() * 0.32 * sway_scale;
     gun_rot[2] += walk_phase.sin() * 1.35 * walk_speed * sway_scale;
+
+    // Mounted 3-beat equine gallop-cadence sway (settles cleanly at a halt and dampens 84% in ADS).
+    let (gal_t, gal_r) = evaluate_gallop_sway(gallop_blend, gallop_phase, aim_clamped, sway_mul);
+    gun_trans[0] += gal_t[0];
+    gun_trans[1] += gal_t[1];
+    gun_trans[2] += gal_t[2];
+    gun_rot[0] += gal_r[0];
+    gun_rot[1] += gal_r[1];
+    gun_rot[2] += gal_r[2];
 
     // Smooth sprint low-ready carry across chest.
     if sprint_blend > 1e-3 {
@@ -911,6 +927,8 @@ mod tests {
             1.0,
             1.0,
             1.0,
+            0.0,
+            0.0,
             0.0,
             0.0,
             0.0,

@@ -16,6 +16,7 @@ use mod_api::{
     ServerHost,
 };
 
+use crate::cavalry::player_mount_motion;
 use crate::constants::*;
 use crate::server::rounds;
 use crate::{CARTRIDGE_KEY, RIFLE_KEY};
@@ -264,6 +265,7 @@ struct RecentShot {
     shooter_entity_id: u32,
     shooter_uuid: u128,
     origin: [f64; 3],
+    was_mounted_moving: bool,
     tick: u64,
 }
 
@@ -273,6 +275,7 @@ struct RecentEntityHit {
     shooter_uuid: u128,
     distance_blocks: f64,
     was_headshot: bool,
+    was_mounted_moving: bool,
     tick: u64,
 }
 
@@ -297,6 +300,7 @@ pub(crate) fn record_bullet_shot(
     shooter_entity_id: u32,
     shooter_uuid: u128,
     origin: [f64; 3],
+    was_mounted_moving: bool,
     tick: u64,
 ) {
     let mut shots = RECENT_SHOTS.lock().unwrap();
@@ -309,6 +313,7 @@ pub(crate) fn record_bullet_shot(
         shooter_entity_id,
         shooter_uuid,
         origin,
+        was_mounted_moving,
         tick,
     });
 }
@@ -374,11 +379,22 @@ pub(crate) fn is_tracked_rifle_bullet(bullet_entity_id: u32, now: u64) -> bool {
         .any(|s| s.bullet_entity_id == bullet_entity_id && now.saturating_sub(s.tick) <= 200)
 }
 
+pub(crate) fn was_bullet_fired_mounted_moving(bullet_entity_id: u32, now: u64) -> bool {
+    RECENT_SHOTS
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|s| s.bullet_entity_id == bullet_entity_id && now.saturating_sub(s.tick) <= 200)
+        .is_some_and(|s| s.was_mounted_moving)
+}
+
 pub(crate) fn record_bullet_entity_hit(
     victim_entity_id: u32,
     shooter_uuid: u128,
     distance_blocks: f64,
     was_headshot: bool,
+    was_mounted_moving: bool,
     tick: u64,
 ) {
     let mut hits = RECENT_ENTITY_HITS.lock().unwrap();
@@ -391,6 +407,7 @@ pub(crate) fn record_bullet_entity_hit(
         shooter_uuid,
         distance_blocks,
         was_headshot,
+        was_mounted_moving,
         tick,
     });
 }
@@ -454,7 +471,7 @@ pub(crate) fn handle_living_death_advancements(
 ) {
     // Match either by direct bullet entity ID (`source.direct`) or by the impact recorded in
     // the same tick on `event.entity`.
-    let matched: Option<(u128, f64, bool)> = {
+    let matched: Option<(u128, f64, bool, bool)> = {
         let direct_id = if event.source.direct > 0 {
             Some(event.source.direct as u32)
         } else {
@@ -466,7 +483,14 @@ pub(crate) fn handle_living_death_advancements(
             .iter()
             .rev()
             .find(|h| h.victim_entity_id == event.entity && now.saturating_sub(h.tick) <= 3)
-            .map(|h| (h.shooter_uuid, h.distance_blocks, h.was_headshot));
+            .map(|h| {
+                (
+                    h.shooter_uuid,
+                    h.distance_blocks,
+                    h.was_headshot,
+                    h.was_mounted_moving,
+                )
+            });
 
         if from_hit.is_some() {
             from_hit
@@ -484,14 +508,19 @@ pub(crate) fn handle_living_death_advancements(
                     .source
                     .position
                     .or_else(|| shooter.entity().position(host))?;
-                Some((s.shooter_uuid, distance_3d(s.origin, victim_pos), false))
+                Some((
+                    s.shooter_uuid,
+                    distance_3d(s.origin, victim_pos),
+                    false,
+                    s.was_mounted_moving,
+                ))
             })
         } else {
             None
         }
     };
 
-    let Some((shooter_uuid, shot_dist, was_headshot)) = matched else {
+    let Some((shooter_uuid, shot_dist, was_headshot, shot_mounted_moving)) = matched else {
         return;
     };
     let Some(shooter) = host.player(shooter_uuid) else {
@@ -507,6 +536,11 @@ pub(crate) fn handle_living_death_advancements(
         }
         if shot_dist >= ADV_LONG_SHOT_MIN_DIST {
             grant_mod_criterion(host, shooter, TRIG_LONG_SHOT);
+        }
+        let riding_moving_now = player_mount_motion(host, shooter)
+            .is_some_and(|(_, is_living, bps)| is_living && bps >= ROUGH_RIDER_MIN_MOUNT_BPS);
+        if shot_mounted_moving || riding_moving_now {
+            grant_mod_criterion(host, shooter, TRIG_ROUGH_RIDER);
         }
     }
 }
