@@ -20,8 +20,7 @@ use crate::constants::*;
 use crate::exploration::resolve_shooter_eid_for_bullet;
 use crate::server::{
     consume_bullet_water_splash_on_impact, find_active_bullet_ray, flush_bullet_flyby_on_impact,
-    schedule_stone_button_release, try_perforate_thin_block_on_impact,
-    try_ricochet_bullet_on_impact,
+    schedule_button_followup, try_perforate_thin_block_on_impact, try_ricochet_bullet_on_impact,
 };
 use crate::{
     holding_rifle_recently, is_point_in_water, BulletImpactSync, AIR_BLOCK_KEY, BELL_BLOCK_KEY,
@@ -863,6 +862,78 @@ pub(crate) fn find_first_no_collision_target_hit(
     None
 }
 
+/// Breaks a fragile button at `pos` cleanly: verifies `pos` still holds a button, clears strong
+/// Redstone power on both `pos` and its supporting block (`attached_pos`) first if `powered=true`
+/// so nothing behind a wall stays latched ON, and then splinters the block via `destroy_block`.
+pub(crate) fn shatter_button_cleanly(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    drop_items: bool,
+) -> bool {
+    let Some(state) = level.block_state(host, pos) else {
+        return false;
+    };
+    let bk = state.block();
+    if is_air_block_key(bk) {
+        return false;
+    }
+    let state_str = host.block_state_string(state).unwrap_or_default();
+    let block_id = parse_block_state_id(&state_str);
+    let still_button = STONE_BUTTON_BLOCK_KEY.get().copied() == Some(bk)
+        || POLISHED_BLACKSTONE_BUTTON_BLOCK_KEY.get().copied() == Some(bk)
+        || host.block_in_tag(bk, TAG_BUTTONS).unwrap_or(false)
+        || host.block_in_tag(bk, TAG_WOODEN_BUTTONS).unwrap_or(false)
+        || is_button_block(block_id);
+    if !still_button {
+        return false;
+    }
+
+    let face_prop = parse_state_property(&state_str, "face").unwrap_or("wall");
+    let facing_prop = parse_state_property(&state_str, "facing").unwrap_or("north");
+    let was_powered = parse_state_property(&state_str, "powered") == Some("true");
+    let sup = attached_support_offset(face_prop, facing_prop);
+    let attached_pos = [pos[0] + sup[0], pos[1] + sup[1], pos[2] + sup[2]];
+
+    if was_powered
+        && let Some(off_str) = replace_state_property(&state_str, "powered", "false")
+        && let Some(off_state) = host.block_state_id(&off_str)
+    {
+        let _ = level.set_block(
+            host,
+            pos,
+            off_state,
+            BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS,
+        );
+        let _ = level.update_neighbors(host, attached_pos, off_state, NeighbourUpdate::Neighbours);
+        let _ = level.game_event(
+            host,
+            GAME_EVENT_BLOCK_DEACTIVATE,
+            [
+                f64::from(pos[0]) + 0.5,
+                f64::from(pos[1]) + 0.5,
+                f64::from(pos[2]) + 0.5,
+            ],
+            GameEventContext {
+                source_entity: None,
+                affected_state: Some(off_state),
+            },
+        );
+    }
+
+    let broke = matches!(
+        level.destroy_block(host, pos, drop_items, None, false),
+        Ok(Some(_))
+    );
+    if broke && was_powered
+        && let Some(after_state) = level.block_state(host, pos)
+    {
+        let _ =
+            level.update_neighbors(host, attached_pos, after_state, NeighbourUpdate::Neighbours);
+    }
+    broke
+}
+
 struct ImpactParams<'a> {
     dimension: &'a str,
     projectile: Option<u32>,
@@ -1482,8 +1553,60 @@ fn handle_bullet_block_impact(
             ray,
         ) {
             ButtonShotOutcome::ShatterFragile if can_break => {
-                if let Ok(Some(_)) = level.destroy_block(host, event.block, drop_items, None, false)
+                if shatter_button_cleanly(host, level, event.block, false) {
+                    shattered_now = true;
+                }
+            }
+            ButtonShotOutcome::PressAndShatterFragile => {
+                if let Some(next_str) = replace_state_property(&state_str, "powered", "true")
+                    && let Some(next_state) = host.block_state_id(&next_str)
+                    && matches!(
+                        level.set_block(
+                            host,
+                            event.block,
+                            next_state,
+                            BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS,
+                        ),
+                        Ok(true)
+                    )
                 {
+                    let sup = attached_support_offset(face_prop, facing_prop);
+                    let attached_pos = [
+                        event.block[0] + sup[0],
+                        event.block[1] + sup[1],
+                        event.block[2] + sup[2],
+                    ];
+                    let _ = level.update_neighbors(
+                        host,
+                        attached_pos,
+                        next_state,
+                        NeighbourUpdate::Neighbours,
+                    );
+                    let now = SERVER_TICKS.load(Ordering::Relaxed);
+                    let delay = if can_break {
+                        WOODEN_BUTTON_SHATTER_TICKS
+                    } else {
+                        STONE_BUTTON_PRESS_TICKS
+                    };
+                    schedule_button_followup(event.dimension, event.block, now + delay, can_break);
+                    level.play_sound(
+                        host,
+                        SND_WOODEN_BUTTON_ON,
+                        event.at,
+                        SoundSource::Blocks,
+                        0.68,
+                        0.72 + 0.04 * jitter,
+                    );
+                    let _ = level.game_event(
+                        host,
+                        GAME_EVENT_BLOCK_ACTIVATE,
+                        event.at,
+                        GameEventContext {
+                            source_entity: source_ent,
+                            affected_state: Some(next_state),
+                        },
+                    );
+                } else if can_break && shatter_button_cleanly(host, level, event.block, false) {
                     shattered_now = true;
                 }
             }
@@ -1513,10 +1636,11 @@ fn handle_bullet_block_impact(
                         NeighbourUpdate::Neighbours,
                     );
                     let now = SERVER_TICKS.load(Ordering::Relaxed);
-                    schedule_stone_button_release(
+                    schedule_button_followup(
                         event.dimension,
                         event.block,
                         now + STONE_BUTTON_PRESS_TICKS,
+                        false,
                     );
                     level.play_sound(
                         host,
