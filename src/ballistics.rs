@@ -26,6 +26,7 @@ pub(crate) struct BallisticEvaluation {
 
 #[derive(Clone, Copy, Debug)]
 struct PendingBulletImpact {
+    projectile_id: u32,
     owner_id: i32,
     target_id: i32,
     eval: BallisticEvaluation,
@@ -34,6 +35,7 @@ struct PendingBulletImpact {
 
 #[derive(Clone, Copy, Debug)]
 struct PendingShieldBlock {
+    projectile_id: u32,
     owner_id: i32,
     target_id: i32,
     distance_multiplier: f32,
@@ -68,6 +70,7 @@ pub(crate) fn tick_pending_impacts() {
 }
 
 pub(crate) fn record_pending_shield_block(
+    projectile_id: u32,
     owner_id: i32,
     target_id: i32,
     distance_multiplier: f32,
@@ -77,6 +80,7 @@ pub(crate) fn record_pending_shield_block(
             list.remove(0);
         }
         list.push(PendingShieldBlock {
+            projectile_id,
             owner_id,
             target_id,
             distance_multiplier,
@@ -85,22 +89,38 @@ pub(crate) fn record_pending_shield_block(
     }
 }
 
-pub(crate) fn take_pending_shield_block(owner_id: i32, target_id: i32) -> Option<f32> {
+pub(crate) fn take_pending_shield_block(
+    projectile_id: u32,
+    owner_id: i32,
+    target_id: i32,
+) -> Option<f32> {
     let Ok(mut list) = PENDING_SHIELD_BLOCKS.lock() else {
         return None;
     };
     let idx = list
         .iter()
-        .rposition(|e| e.owner_id == owner_id && e.target_id == target_id)?;
+        .rposition(|e| {
+            projectile_id != 0 && e.projectile_id == projectile_id && e.target_id == target_id
+        })
+        .or_else(|| {
+            list.iter()
+                .rposition(|e| e.owner_id == owner_id && e.target_id == target_id)
+        })?;
     Some(list.swap_remove(idx).distance_multiplier)
 }
 
-pub(crate) fn record_pending_impact(owner_id: i32, target_id: i32, eval: BallisticEvaluation) {
+pub(crate) fn record_pending_impact(
+    projectile_id: u32,
+    owner_id: i32,
+    target_id: i32,
+    eval: BallisticEvaluation,
+) {
     if let Ok(mut list) = PENDING_IMPACTS.lock() {
         if list.len() >= 64 {
             list.remove(0);
         }
         list.push(PendingBulletImpact {
+            projectile_id,
             owner_id,
             target_id,
             eval,
@@ -109,12 +129,34 @@ pub(crate) fn record_pending_impact(owner_id: i32, target_id: i32, eval: Ballist
     }
 }
 
-pub(crate) fn take_pending_impact(owner_id: i32, target_id: i32) -> Option<BallisticEvaluation> {
+pub(crate) fn take_pending_impact(
+    projectile_id: u32,
+    owner_id: i32,
+    target_id: i32,
+) -> Option<BallisticEvaluation> {
     let mut list = PENDING_IMPACTS.lock().ok()?;
     let idx = list
         .iter()
-        .rposition(|e| e.owner_id == owner_id && e.target_id == target_id)?;
+        .rposition(|e| {
+            projectile_id != 0 && e.projectile_id == projectile_id && e.target_id == target_id
+        })
+        .or_else(|| {
+            list.iter()
+                .rposition(|e| e.owner_id == owner_id && e.target_id == target_id)
+        })?;
     Some(list.swap_remove(idx).eval)
+}
+
+/// Resolves a projectile's flight velocity, rejecting both `None` and Horizon's
+/// `Some([0.0, 0.0, 0.0])` lifted-projectile sentinel during `Hooks::projectile_impact`.
+pub(crate) fn non_zero_velocity(vel: Option<[f64; 3]>, fallback: [f64; 3]) -> [f64; 3] {
+    if let Some(v) = vel {
+        let sq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+        if sq.is_finite() && sq > 1e-8 {
+            return v;
+        }
+    }
+    fallback
 }
 
 /// Smooth Hermite (`smoothstep`) distance damage factor:
@@ -374,6 +416,96 @@ fn switch_distance_from_support(face_prop: &str, facing_prop: &str, local_hit: [
     }
 }
 
+/// Synthesizes sub-voxel `[min_x, min_y, min_z, max_x, max_y, max_z]` hit boxes for a `LeverBlock`
+/// or `ButtonBlock`:
+/// 1. Uses `engine_boxes` when non-empty, or falls back to exact vanilla `ButtonBlock`/`LeverBlock`
+///    AABBs when `state_outline` is unavailable.
+/// 2. For `minecraft:lever`, appends the protruding 45°-angled wooden handle/knob envelope
+///    (`9.5/16` depth, `2.5/16 .. 13.5/16` tilt span) so shots aimed directly at the wooden lever
+///    knob hit the handle cleanly even outside Mojang's `6/16` base bracket outline.
+pub(crate) fn switch_hit_boxes(
+    is_lever: bool,
+    is_button: bool,
+    face_prop: &str,
+    facing_prop: &str,
+    powered: bool,
+    engine_boxes: Option<&[[f64; 6]]>,
+) -> Vec<[f64; 6]> {
+    let mut out = Vec::with_capacity(2);
+    if let Some(existing) = engine_boxes.filter(|b| !b.is_empty()) {
+        out.extend_from_slice(existing);
+    } else if is_button {
+        let d = if powered { 1.0 / 16.0 } else { 2.0 / 16.0 };
+        let b = match face_prop {
+            "floor" => match facing_prop {
+                "east" | "west" => [6.0 / 16.0, 0.0, 5.0 / 16.0, 10.0 / 16.0, d, 11.0 / 16.0],
+                _ => [5.0 / 16.0, 0.0, 6.0 / 16.0, 11.0 / 16.0, d, 10.0 / 16.0],
+            },
+            "ceiling" => match facing_prop {
+                "east" | "west" => {
+                    [6.0 / 16.0, 1.0 - d, 5.0 / 16.0, 10.0 / 16.0, 1.0, 11.0 / 16.0]
+                }
+                _ => [5.0 / 16.0, 1.0 - d, 6.0 / 16.0, 11.0 / 16.0, 1.0, 10.0 / 16.0],
+            },
+            _ => match facing_prop {
+                "east" => [0.0, 6.0 / 16.0, 5.0 / 16.0, d, 10.0 / 16.0, 11.0 / 16.0],
+                "west" => [1.0 - d, 6.0 / 16.0, 5.0 / 16.0, 1.0, 10.0 / 16.0, 11.0 / 16.0],
+                "south" => [5.0 / 16.0, 6.0 / 16.0, 0.0, 11.0 / 16.0, 10.0 / 16.0, d],
+                _ => [5.0 / 16.0, 6.0 / 16.0, 1.0 - d, 11.0 / 16.0, 10.0 / 16.0, 1.0],
+            },
+        };
+        out.push(b);
+    } else if is_lever {
+        let d = 6.0 / 16.0;
+        let b = match face_prop {
+            "floor" => match facing_prop {
+                "east" | "west" => [4.0 / 16.0, 0.0, 5.0 / 16.0, 12.0 / 16.0, d, 11.0 / 16.0],
+                _ => [5.0 / 16.0, 0.0, 4.0 / 16.0, 11.0 / 16.0, d, 12.0 / 16.0],
+            },
+            "ceiling" => match facing_prop {
+                "east" | "west" => {
+                    [4.0 / 16.0, 1.0 - d, 5.0 / 16.0, 12.0 / 16.0, 1.0, 11.0 / 16.0]
+                }
+                _ => [5.0 / 16.0, 1.0 - d, 4.0 / 16.0, 11.0 / 16.0, 1.0, 12.0 / 16.0],
+            },
+            _ => match facing_prop {
+                "east" => [0.0, 4.0 / 16.0, 5.0 / 16.0, d, 12.0 / 16.0, 11.0 / 16.0],
+                "west" => [1.0 - d, 4.0 / 16.0, 5.0 / 16.0, 1.0, 12.0 / 16.0, 11.0 / 16.0],
+                "south" => [5.0 / 16.0, 4.0 / 16.0, 0.0, 11.0 / 16.0, 12.0 / 16.0, d],
+                _ => [5.0 / 16.0, 4.0 / 16.0, 1.0 - d, 11.0 / 16.0, 12.0 / 16.0, 1.0],
+            },
+        };
+        out.push(b);
+    }
+
+    if is_lever {
+        let hd = 9.5 / 16.0;
+        let handle = match face_prop {
+            "floor" => match facing_prop {
+                "east" | "west" => {
+                    [2.5 / 16.0, 0.0, 5.5 / 16.0, 13.5 / 16.0, hd, 10.5 / 16.0]
+                }
+                _ => [5.5 / 16.0, 0.0, 2.5 / 16.0, 10.5 / 16.0, hd, 13.5 / 16.0],
+            },
+            "ceiling" => match facing_prop {
+                "east" | "west" => {
+                    [2.5 / 16.0, 1.0 - hd, 5.5 / 16.0, 13.5 / 16.0, 1.0, 10.5 / 16.0]
+                }
+                _ => [5.5 / 16.0, 1.0 - hd, 2.5 / 16.0, 10.5 / 16.0, 1.0, 13.5 / 16.0],
+            },
+            _ => match facing_prop {
+                "east" => [0.0, 2.5 / 16.0, 5.5 / 16.0, hd, 13.5 / 16.0, 10.5 / 16.0],
+                "west" => [1.0 - hd, 2.5 / 16.0, 5.5 / 16.0, 1.0, 13.5 / 16.0, 10.5 / 16.0],
+                "south" => [5.5 / 16.0, 2.5 / 16.0, 0.0, 10.5 / 16.0, 13.5 / 16.0, hd],
+                _ => [5.5 / 16.0, 2.5 / 16.0, 1.0 - hd, 10.5 / 16.0, 13.5 / 16.0, 1.0],
+            },
+        };
+        out.push(handle);
+    }
+
+    out
+}
+
 /// Evaluates whether a `.44-40` bullet toggles a `minecraft:lever` based on **both** where the
 /// bullet strikes (`local_hit` must hit the protruding lever handle rather than the cobblestone
 /// base) and the 3D direction of the shot (`ray_dir` must push the handle toward its opposite
@@ -408,10 +540,10 @@ pub(crate) fn evaluate_lever_shot(
             let push_into_support =
                 d[0] * f64::from(sup[0]) + d[1] * f64::from(sup[1]) + d[2] * f64::from(sup[2]);
             if !powered {
-                local_hit[1] >= 0.40
+                local_hit[1] >= 0.36
                     && (d[1] <= -0.05 || (push_into_support >= 0.35 && d[1] <= 0.14))
             } else {
-                local_hit[1] <= 0.60
+                local_hit[1] <= 0.64
                     && (d[1] >= 0.05 || (push_into_support >= 0.35 && d[1] >= -0.14))
             }
         }
@@ -1142,5 +1274,69 @@ mod tests {
             [10.5, 64.5, 5.0],
         );
         assert!(d2 < 1e-12, "d2={d2}");
+    }
+
+    #[test]
+    fn lifted_projectile_zero_velocity_and_singleplayer_owner_zero_regressions() {
+        let cached = [0.0, -0.35, -14.98];
+        // Horizon's `entity_velocity` returns `Some([0.0, 0.0, 0.0])` when a `Thrown` projectile
+        // is lifted into `removed` during `Hooks::projectile_impact`: must fall back to `cached`!
+        assert_eq!(non_zero_velocity(Some([0.0, 0.0, 0.0]), cached), cached);
+        assert_eq!(non_zero_velocity(None, cached), cached);
+        assert_eq!(
+            non_zero_velocity(Some([1.0, 2.0, -14.5]), cached),
+            [1.0, 2.0, -14.5]
+        );
+
+        // Singleplayer integrated server: `ProjectileImpactEvent.owner` is `0` (`native_thrower(None) => 0`),
+        // whereas `LivingDamagePreEvent.source.causing` carries the local player's `NonZeroU32` entity id (`7`).
+        // Matching by `projectile_id` (`event.projectile == event.source.direct as u32 == 42`) preserves
+        // the `1.5x` headshot evaluation!
+        clear_all_pending_impacts();
+        let hs = evaluate_ballistics(18.0, true);
+        record_pending_impact(42, 0, 99, hs);
+        assert_eq!(take_pending_impact(42, 7, 99), Some(hs));
+        assert_eq!(take_pending_impact(42, 7, 99), None);
+
+        record_pending_shield_block(43, 0, 99, 0.88);
+        assert_eq!(take_pending_shield_block(43, 7, 99), Some(0.88));
+        assert_eq!(take_pending_shield_block(43, 7, 99), None);
+    }
+
+    #[test]
+    fn switch_hit_boxes_cover_lever_wooden_knob_and_fallback_button_shapes() {
+        // Wall lever (`facing=south`, attached at `-Z`): Mojang's base `state_outline` stops at `y = 12/16 (0.75)`
+        // and `z = 6/16 (0.375)`, whereas the 45° wooden lever knob reaches `y = 0.80`, `z = 0.59`.
+        let base_outline = [[5.0 / 16.0, 4.0 / 16.0, 0.0, 11.0 / 16.0, 12.0 / 16.0, 6.0 / 16.0]];
+        let boxes = switch_hit_boxes(true, false, "wall", "south", false, Some(&base_outline));
+        assert_eq!(boxes.len(), 2);
+
+        let knob_hit = intersect_segment_with_outline_boxes(
+            [10, 64, 6],
+            &boxes,
+            [10.50, 64.80, 12.0],
+            [10.50, 64.80, 6.0],
+            BULLET_SWITCH_OUTLINE_RADIUS,
+        )
+        .expect("aiming at raised wooden lever knob must hit handle envelope");
+        assert!(evaluate_lever_shot(
+            "wall",
+            "south",
+            false,
+            knob_hit.local_hit,
+            [0.0, 0.0, -6.0],
+        ));
+
+        // Fallback button synthesis when `engine_boxes` is `None`:
+        let fallback_btn = switch_hit_boxes(false, true, "floor", "north", false, None);
+        assert_eq!(fallback_btn.len(), 1);
+        let floor_hit = intersect_segment_with_outline_boxes(
+            [4, 65, 4],
+            &fallback_btn,
+            [4.50, 66.40, 6.0],
+            [4.50, 65.00, 4.0],
+            BULLET_SWITCH_OUTLINE_RADIUS,
+        );
+        assert!(floor_hit.is_some());
     }
 }

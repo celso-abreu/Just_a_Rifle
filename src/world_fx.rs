@@ -13,10 +13,11 @@ use mod_api::{
 
 use crate::ballistics::{
     attached_support_offset, classify_button_shot, collect_segment_voxels, evaluate_lever_shot,
-    intersect_segment_with_outline_boxes, ButtonShotOutcome, RayOutlineHit,
+    intersect_segment_with_outline_boxes, switch_hit_boxes, ButtonShotOutcome, RayOutlineHit,
 };
 use crate::client_audio::play_local_positional_foley;
 use crate::constants::*;
+use crate::exploration::resolve_shooter_eid_for_bullet;
 use crate::server::{
     consume_bullet_water_splash_on_impact, find_active_bullet_ray, flush_bullet_flyby_on_impact,
     schedule_stone_button_release, try_perforate_thin_block_on_impact,
@@ -811,11 +812,40 @@ pub(crate) fn find_first_no_collision_target_hit(
             continue;
         };
         let bk = state.block();
-        if is_air_block_key(bk) || !is_no_collision_bullet_target(host, bk) {
+        if is_air_block_key(bk) {
             continue;
         }
-        let Some(boxes) = host.state_outline(state) else {
-            continue;
+        let fast_match = is_no_collision_bullet_target(host, bk);
+        let state_str = if fast_match {
+            host.block_state_string(state).unwrap_or_default()
+        } else {
+            let s = host.block_state_string(state).unwrap_or_default();
+            let id = parse_block_state_id(&s);
+            if id != LEVER_BLOCK && id != COBWEB_BLOCK && !is_button_block(id) {
+                continue;
+            }
+            s
+        };
+        let block_id = parse_block_state_id(&state_str);
+        let is_lever = LEVER_BLOCK_KEY.get().copied() == Some(bk) || block_id == LEVER_BLOCK;
+        let is_cobweb = COBWEB_BLOCK_KEY.get().copied() == Some(bk) || block_id == COBWEB_BLOCK;
+        let engine_outline = host.state_outline(state);
+        let boxes = if is_cobweb {
+            engine_outline
+                .filter(|b| !b.is_empty())
+                .unwrap_or_else(|| vec![[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]])
+        } else {
+            let face_prop = parse_state_property(&state_str, "face").unwrap_or("wall");
+            let facing_prop = parse_state_property(&state_str, "facing").unwrap_or("north");
+            let powered = parse_state_property(&state_str, "powered") == Some("true");
+            switch_hit_boxes(
+                is_lever,
+                !is_lever,
+                face_prop,
+                facing_prop,
+                powered,
+                engine_outline.as_deref(),
+            )
         };
         if boxes.is_empty() {
             continue;
@@ -835,6 +865,7 @@ pub(crate) fn find_first_no_collision_target_hit(
 
 struct ImpactParams<'a> {
     dimension: &'a str,
+    projectile: Option<u32>,
     owner: u32,
     block: [i32; 3],
     at: [f64; 3],
@@ -848,13 +879,24 @@ pub(crate) fn handle_bullet_terrain_impact(
     let Some(level) = host.level(raw.dimension) else {
         return;
     };
-    let bullet_ray = find_active_bullet_ray(host, raw.at);
+    let now = SERVER_TICKS.load(Ordering::Relaxed);
+    let bullet_ray = find_active_bullet_ray(host, Some(raw.projectile), raw.at);
+    let effective_owner = if raw.owner != 0 {
+        raw.owner
+    } else {
+        bullet_ray
+            .map(|r| r.shooter_eid)
+            .filter(|&id| id != 0)
+            .or_else(|| resolve_shooter_eid_for_bullet(raw.projectile, now))
+            .unwrap_or(0)
+    };
     let redirected = bullet_ray
-        .and_then(|(seg_a, _)| find_first_no_collision_target_hit(host, level, seg_a, raw.at));
+        .and_then(|ray| find_first_no_collision_target_hit(host, level, ray.origin, raw.at));
     let params = if let Some(nc) = redirected {
         ImpactParams {
             dimension: raw.dimension,
-            owner: raw.owner,
+            projectile: Some(raw.projectile),
+            owner: effective_owner,
             block: nc.block,
             at: nc.ray.at,
             face: nc.ray.face,
@@ -862,31 +904,46 @@ pub(crate) fn handle_bullet_terrain_impact(
     } else {
         ImpactParams {
             dimension: raw.dimension,
-            owner: raw.owner,
+            projectile: Some(raw.projectile),
+            owner: effective_owner,
             block: raw.block,
             at: raw.at,
             face: raw.face,
         }
     };
-    handle_bullet_block_impact(host, level, params, bullet_ray.map(|(_, dir)| dir));
+    handle_bullet_block_impact(host, level, params, bullet_ray.map(|r| r.dir));
 }
 
 pub(crate) fn handle_bullet_no_collision_impact(
     host: &mut dyn ServerHost,
     dimension: &str,
+    projectile_eid: Option<u32>,
     owner: u32,
     nc: NoCollisionTargetHit,
+    pre_ray_dir: Option<[f64; 3]>,
 ) {
     let Some(level) = host.level(dimension) else {
         return;
     };
-    let ray_dir = find_active_bullet_ray(host, nc.ray.at).map(|(_, dir)| dir);
+    let now = SERVER_TICKS.load(Ordering::Relaxed);
+    let bullet_ray = find_active_bullet_ray(host, projectile_eid, nc.ray.at);
+    let effective_owner = if owner != 0 {
+        owner
+    } else {
+        bullet_ray
+            .map(|r| r.shooter_eid)
+            .filter(|&id| id != 0)
+            .or_else(|| projectile_eid.and_then(|pid| resolve_shooter_eid_for_bullet(pid, now)))
+            .unwrap_or(0)
+    };
+    let ray_dir = pre_ray_dir.or_else(|| bullet_ray.map(|r| r.dir));
     handle_bullet_block_impact(
         host,
         level,
         ImpactParams {
             dimension,
-            owner,
+            projectile: projectile_eid,
+            owner: effective_owner,
             block: nc.block,
             at: nc.ray.at,
             face: nc.ray.face,
@@ -913,10 +970,21 @@ fn handle_bullet_block_impact(
         event.at[2] - f64::from(event.block[2]),
     ];
 
-    let bullet_ray_dir =
-        pre_ray_dir.or_else(|| find_active_bullet_ray(host, event.at).map(|(_, dir)| dir));
+    let bullet_ray_dir = pre_ray_dir
+        .filter(|d| {
+            let sq = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+            sq.is_finite() && sq > 1e-8
+        })
+        .or_else(|| {
+            find_active_bullet_ray(host, event.projectile, event.at)
+                .map(|r| r.dir)
+                .filter(|d| {
+                    let sq = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                    sq.is_finite() && sq > 1e-8
+                })
+        });
     consume_bullet_water_splash_on_impact(host, level, event.at);
-    flush_bullet_flyby_on_impact(host, level, event.owner, event.at, None);
+    flush_bullet_flyby_on_impact(host, level, event.projectile, event.owner, event.at, None);
 
     let underwater =
         is_point_in_water(host, level, impact_fx_pos) || is_point_in_water(host, level, event.at);
@@ -1290,6 +1358,7 @@ fn handle_bullet_block_impact(
         let _ = try_perforate_thin_block_on_impact(
             host,
             level,
+            event.projectile,
             event.owner,
             event.block,
             event.at,
@@ -1305,6 +1374,7 @@ fn handle_bullet_block_impact(
             let _ = try_perforate_thin_block_on_impact(
                 host,
                 level,
+                event.projectile,
                 event.owner,
                 event.block,
                 event.at,
@@ -1633,6 +1703,7 @@ fn handle_bullet_block_impact(
             let _ = try_perforate_thin_block_on_impact(
                 host,
                 level,
+                event.projectile,
                 event.owner,
                 event.block,
                 event.at,
@@ -1649,7 +1720,14 @@ fn handle_bullet_block_impact(
         && !is_lever
         && !is_button
         && matches!(material, ImpactMaterial::Metal | ImpactMaterial::Stone)
-        && try_ricochet_bullet_on_impact(host, event.owner, event.at, face, jitter);
+        && try_ricochet_bullet_on_impact(
+            host,
+            event.projectile,
+            event.owner,
+            event.at,
+            face,
+            jitter,
+        );
     if ricocheted_now {
         suppress_decal = true;
         level.play_sound(

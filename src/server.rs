@@ -15,7 +15,7 @@ use mod_api::{
 };
 
 use crate::ballistics::{
-    compute_grazing_ricochet, compute_voxel_ray_exit, point_to_segment_dist_sq,
+    compute_grazing_ricochet, compute_voxel_ray_exit, non_zero_velocity, point_to_segment_dist_sq,
 };
 use crate::constants::*;
 use crate::exploration::{distance_3d, grant_mod_criterion, record_bullet_shot};
@@ -156,6 +156,8 @@ struct ActiveBullet {
     shooter_uuid: u128,
     origin: [f64; 3],
     prev_pos: [f64; 3],
+    last_vel: [f64; 3],
+    last_rot: Option<[f32; 2]>,
     in_water: bool,
     terminated: bool,
     consumed: bool,
@@ -164,10 +166,18 @@ struct ActiveBullet {
     whizzed_eids: [u32; 4],
     pending_splash: Option<[f64; 3]>,
     spawn_tick: u64,
-    last_step_tick: u64,
+    last_step_tick: Option<u64>,
 }
 
 impl ActiveBullet {
+    fn effective_velocity(&self, host: &dyn Host) -> [f64; 3] {
+        non_zero_velocity(self.entity.velocity(host), self.last_vel)
+    }
+
+    fn effective_rotation(&self, host: &dyn Host) -> Option<[f32; 2]> {
+        self.entity.rotation(host).or(self.last_rot)
+    }
+
     fn has_whizzed(&self, eid: u32) -> bool {
         eid != 0 && self.whizzed_eids.contains(&eid)
     }
@@ -678,32 +688,63 @@ pub(crate) fn tick_player_sprints(host: &mut dyn ServerHost, now: u64) {
     }
 }
 
-/// Returns the sub-tick `(ray_origin, ray_dir)` of the tracked in-flight `.44-40` bullet nearest
-/// to `hit_at`, enabling exact cranial ray-AABB intersection even on long curved trajectories.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ActiveBulletRay {
+    pub(crate) shooter_eid: u32,
+    pub(crate) origin: [f64; 3],
+    pub(crate) dir: [f64; 3],
+}
+
+/// Returns the sub-tick `(shooter_eid, origin, dir)` of the tracked in-flight `.44-40` bullet
+/// matching `projectile_eid` (or nearest to `hit_at`), falling back to cached `last_vel` when
+/// Horizon lifts `Thrown` projectiles into `removed` (`velocity == Some([0.0, 0.0, 0.0])`) during
+/// `Hooks::projectile_impact`.
 pub(crate) fn find_active_bullet_ray(
     host: &dyn Host,
+    projectile_eid: Option<u32>,
     hit_at: [f64; 3],
-) -> Option<([f64; 3], [f64; 3])> {
+) -> Option<ActiveBulletRay> {
     let active = ACTIVE_BULLETS.lock().unwrap();
-    let mut best: Option<(f64, [f64; 3], [f64; 3])> = None;
+    if let Some(pid) = projectile_eid.filter(|&id| id != 0)
+        && let Some(b) = active.iter().rev().find(|b| !b.consumed && b.entity.id() == pid)
+    {
+        let fallback_disp = [
+            hit_at[0] - b.prev_pos[0],
+            hit_at[1] - b.prev_pos[1],
+            hit_at[2] - b.prev_pos[2],
+        ];
+        let dir = non_zero_velocity(Some(b.effective_velocity(host)), fallback_disp);
+        return Some(ActiveBulletRay {
+            shooter_eid: b.shooter_eid,
+            origin: b.prev_pos,
+            dir,
+        });
+    }
+
+    let mut best: Option<(f64, ActiveBulletRay)> = None;
     for b in active.iter() {
         if b.consumed {
             continue;
         }
-        let Some(vel) = b.entity.velocity(host) else {
-            continue;
-        };
+        let vel = b.effective_velocity(host);
         let end = [
             b.prev_pos[0] + vel[0],
             b.prev_pos[1] + vel[1],
             b.prev_pos[2] + vel[2],
         ];
         let d2 = point_to_segment_dist_sq(hit_at, b.prev_pos, end);
-        if d2 <= 900.0 && best.is_none_or(|(best_d2, _, _)| d2 < best_d2) {
-            best = Some((d2, b.prev_pos, vel));
+        if d2 <= 900.0 && best.is_none_or(|(best_d2, _)| d2 < best_d2) {
+            best = Some((
+                d2,
+                ActiveBulletRay {
+                    shooter_eid: b.shooter_eid,
+                    origin: b.prev_pos,
+                    dir: vel,
+                },
+            ));
         }
     }
-    best.map(|(_, origin, dir)| (origin, dir))
+    best.map(|(_, ray)| ray)
 }
 
 fn sync_player_skin(host: &mut dyn ServerHost, player: mod_api::PlayerRef) {
@@ -1316,35 +1357,42 @@ fn emit_segment_flybys(
 pub(crate) fn flush_bullet_flyby_on_impact(
     host: &mut dyn ServerHost,
     level: LevelRef,
+    projectile_eid: Option<u32>,
     owner_eid: u32,
     hit_at: [f64; 3],
     skip_victim_eid: Option<u32>,
 ) {
     let matched_idx = {
         let active = ACTIVE_BULLETS.lock().unwrap();
-        let mut best: Option<(usize, f64)> = None;
-        for (idx, b) in active.iter().enumerate() {
-            if b.terminated || b.in_water {
-                continue;
-            }
-            if owner_eid != 0 && b.shooter_eid != 0 && b.shooter_eid != owner_eid {
-                continue;
-            }
-            let end = if let Some(vel) = b.entity.velocity(host) {
-                [
+        let exact = projectile_eid.filter(|&id| id != 0).and_then(|pid| {
+            active
+                .iter()
+                .rposition(|b| !b.terminated && !b.in_water && b.entity.id() == pid)
+        });
+        if exact.is_some() {
+            exact
+        } else {
+            let mut best: Option<(usize, f64)> = None;
+            for (idx, b) in active.iter().enumerate() {
+                if b.terminated || b.in_water {
+                    continue;
+                }
+                if owner_eid != 0 && b.shooter_eid != 0 && b.shooter_eid != owner_eid {
+                    continue;
+                }
+                let vel = b.effective_velocity(host);
+                let end = [
                     b.prev_pos[0] + vel[0],
                     b.prev_pos[1] + vel[1],
                     b.prev_pos[2] + vel[2],
-                ]
-            } else {
-                b.prev_pos
-            };
-            let d2 = point_to_segment_dist_sq(hit_at, b.prev_pos, end);
-            if d2 <= 900.0 && best.is_none_or(|(_, best_d2)| d2 < best_d2) {
-                best = Some((idx, d2));
+                ];
+                let d2 = point_to_segment_dist_sq(hit_at, b.prev_pos, end);
+                if d2 <= 900.0 && best.is_none_or(|(_, best_d2)| d2 < best_d2) {
+                    best = Some((idx, d2));
+                }
             }
+            best.map(|(i, _)| i)
         }
-        best.map(|(i, _)| i)
     };
 
     let Some(idx) = matched_idx else {
@@ -1402,21 +1450,22 @@ fn register_spawned_bullet(
 
     let starts_in_water = muzzle_in_water || is_point_in_water(host, level, pos0);
     let mut pending_splash = None;
+    let mut effective_vel = vel0;
 
     if starts_in_water {
         let capped = speed.min(WATER_FIRST_TICK_PENETRATION);
-        let _ = entity.set_velocity(host, [dir[0] * capped, dir[1] * capped, dir[2] * capped]);
+        effective_vel = [dir[0] * capped, dir[1] * capped, dir[2] * capped];
+        let _ = entity.set_velocity(host, effective_vel);
     } else if let Some((s_surf, entry_pos)) =
         find_water_surface_along_ray(host, level, pos0, dir, speed)
     {
         let step_dist = compute_water_entry_step(speed, s_surf);
-        let _ = entity.set_velocity(
-            host,
-            [dir[0] * step_dist, dir[1] * step_dist, dir[2] * step_dist],
-        );
+        effective_vel = [dir[0] * step_dist, dir[1] * step_dist, dir[2] * step_dist];
+        let _ = entity.set_velocity(host, effective_vel);
         pending_splash = Some(entry_pos);
     }
 
+    let last_rot = entity.rotation(host);
     let mut active = ACTIVE_BULLETS.lock().unwrap();
     if active.len() >= 64 {
         active.remove(0);
@@ -1427,6 +1476,8 @@ fn register_spawned_bullet(
         shooter_uuid,
         origin,
         prev_pos: pos0,
+        last_vel: effective_vel,
+        last_rot,
         in_water: starts_in_water,
         terminated: false,
         consumed: false,
@@ -1435,29 +1486,42 @@ fn register_spawned_bullet(
         whizzed_eids: inherited_whizzed,
         pending_splash,
         spawn_tick: now,
-        last_step_tick: now,
+        last_step_tick: None,
     });
 }
 
 fn find_matching_active_bullet(
     host: &dyn ServerHost,
+    projectile_eid: Option<u32>,
     owner_eid: u32,
     hit_at: [f64; 3],
     require_unricocheted: bool,
     require_pierce_budget: bool,
 ) -> Option<(usize, ActiveBullet)> {
     let active = ACTIVE_BULLETS.lock().unwrap();
+    if let Some(pid) = projectile_eid.filter(|&id| id != 0)
+        && let Some((i, b)) = active.iter().enumerate().rev().find(|(_, b)| {
+            !b.consumed
+                && !b.in_water
+                && b.entity.id() == pid
+                && (!require_unricocheted || !b.ricocheted)
+                && (!require_pierce_budget || b.leaf_pierces < MAX_LEAF_PERFORATIONS)
+        })
+    {
+        return Some((i, *b));
+    }
+
     let mut best: Option<(usize, f64, ActiveBullet)> = None;
     for (i, b) in active.iter().enumerate() {
         if b.consumed
-            || b.shooter_eid != owner_eid
+            || (owner_eid != 0 && b.shooter_eid != 0 && b.shooter_eid != owner_eid)
             || b.in_water
             || (require_unricocheted && b.ricocheted)
             || (require_pierce_budget && b.leaf_pierces >= MAX_LEAF_PERFORATIONS)
         {
             continue;
         }
-        let vel = b.entity.velocity(host).unwrap_or([0.0; 3]);
+        let vel = b.effective_velocity(host);
         let end = [
             b.prev_pos[0] + vel[0],
             b.prev_pos[1] + vel[1],
@@ -1478,25 +1542,35 @@ fn find_matching_active_bullet(
 pub(crate) fn try_perforate_thin_block_on_impact(
     host: &mut dyn ServerHost,
     _level: LevelRef,
+    projectile_eid: Option<u32>,
     owner_eid: u32,
     block: [i32; 3],
     hit_at: [f64; 3],
     velocity_retention: f64,
 ) -> bool {
-    if owner_eid == 0 {
-        return false;
-    }
     let now = SERVER_TICKS.load(Ordering::Relaxed);
-    let Some((idx, parent)) = find_matching_active_bullet(host, owner_eid, hit_at, false, true)
+    let Some((idx, parent)) =
+        find_matching_active_bullet(host, projectile_eid, owner_eid, hit_at, false, true)
     else {
         return false;
     };
+    let effective_owner = if owner_eid != 0 {
+        owner_eid
+    } else {
+        parent.shooter_eid
+    };
+    if effective_owner == 0 {
+        return false;
+    }
 
-    let vel = parent.entity.velocity(host).unwrap_or([
-        hit_at[0] - parent.prev_pos[0],
-        hit_at[1] - parent.prev_pos[1],
-        hit_at[2] - parent.prev_pos[2],
-    ]);
+    let vel = non_zero_velocity(
+        Some(parent.effective_velocity(host)),
+        [
+            hit_at[0] - parent.prev_pos[0],
+            hit_at[1] - parent.prev_pos[1],
+            hit_at[2] - parent.prev_pos[2],
+        ],
+    );
     let speed = (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
     let next_speed = speed * velocity_retention;
     if !next_speed.is_finite() || next_speed < MIN_LEAF_PERFORATION_SPEED || speed < 1e-4 {
@@ -1506,7 +1580,7 @@ pub(crate) fn try_perforate_thin_block_on_impact(
     let Some(exit_pos) = compute_voxel_ray_exit(block, hit_at, vel) else {
         return false;
     };
-    let Some(owner_ent) = host.entity(owner_eid) else {
+    let Some(owner_ent) = host.entity(effective_owner) else {
         return false;
     };
     let Ok(bullet_id) = Identifier::parse(BULLET) else {
@@ -1531,7 +1605,7 @@ pub(crate) fn try_perforate_thin_block_on_impact(
         return false;
     };
     let child_ent = child.entity();
-    let child_rot = parent.entity.rotation(host);
+    let child_rot = parent.effective_rotation(host);
     if !child_ent.teleport_to(host, exit_pos, child_rot) || !child_ent.set_velocity(host, next_vel) {
         let _ = child_ent.discard(host);
         return false;
@@ -1545,7 +1619,7 @@ pub(crate) fn try_perforate_thin_block_on_impact(
     register_spawned_bullet(
         host,
         child_ent,
-        owner_eid,
+        effective_owner,
         parent.shooter_uuid,
         parent.origin,
         false,
@@ -1555,7 +1629,13 @@ pub(crate) fn try_perforate_thin_block_on_impact(
         now,
     );
     if parent.shooter_uuid != 0 {
-        record_bullet_shot(child_ent.id(), owner_eid, parent.shooter_uuid, parent.origin, now);
+        record_bullet_shot(
+            child_ent.id(),
+            effective_owner,
+            parent.shooter_uuid,
+            parent.origin,
+            now,
+        );
     }
     true
 }
@@ -1565,29 +1645,39 @@ pub(crate) fn try_perforate_thin_block_on_impact(
 /// the subsonic Doppler `winchester_bullet_whiz` as the deformed lead slug skips away.
 pub(crate) fn try_ricochet_bullet_on_impact(
     host: &mut dyn ServerHost,
+    projectile_eid: Option<u32>,
     owner_eid: u32,
     hit_at: [f64; 3],
     face_normal: [i32; 3],
     jitter: f32,
 ) -> bool {
-    if owner_eid == 0 {
-        return false;
-    }
     let now = SERVER_TICKS.load(Ordering::Relaxed);
-    let Some((idx, parent)) = find_matching_active_bullet(host, owner_eid, hit_at, true, false)
+    let Some((idx, parent)) =
+        find_matching_active_bullet(host, projectile_eid, owner_eid, hit_at, true, false)
     else {
         return false;
     };
+    let effective_owner = if owner_eid != 0 {
+        owner_eid
+    } else {
+        parent.shooter_eid
+    };
+    if effective_owner == 0 {
+        return false;
+    }
 
-    let vel = parent.entity.velocity(host).unwrap_or([
-        hit_at[0] - parent.prev_pos[0],
-        hit_at[1] - parent.prev_pos[1],
-        hit_at[2] - parent.prev_pos[2],
-    ]);
+    let vel = non_zero_velocity(
+        Some(parent.effective_velocity(host)),
+        [
+            hit_at[0] - parent.prev_pos[0],
+            hit_at[1] - parent.prev_pos[1],
+            hit_at[2] - parent.prev_pos[2],
+        ],
+    );
     let Some(ric_vel) = compute_grazing_ricochet(vel, face_normal, jitter) else {
         return false;
     };
-    let Some(owner_ent) = host.entity(owner_eid) else {
+    let Some(owner_ent) = host.entity(effective_owner) else {
         return false;
     };
     let Ok(bullet_id) = Identifier::parse(BULLET) else {
@@ -1612,7 +1702,7 @@ pub(crate) fn try_ricochet_bullet_on_impact(
         return false;
     };
     let child_ent = child.entity();
-    let child_rot = parent.entity.rotation(host);
+    let child_rot = parent.effective_rotation(host);
     if !child_ent.teleport_to(host, bounce_pos, child_rot) || !child_ent.set_velocity(host, ric_vel)
     {
         let _ = child_ent.discard(host);
@@ -1626,7 +1716,7 @@ pub(crate) fn try_ricochet_bullet_on_impact(
     register_spawned_bullet(
         host,
         child_ent,
-        owner_eid,
+        effective_owner,
         parent.shooter_uuid,
         parent.origin,
         false,
@@ -1636,7 +1726,13 @@ pub(crate) fn try_ricochet_bullet_on_impact(
         now,
     );
     if parent.shooter_uuid != 0 {
-        record_bullet_shot(child_ent.id(), owner_eid, parent.shooter_uuid, parent.origin, now);
+        record_bullet_shot(
+            child_ent.id(),
+            effective_owner,
+            parent.shooter_uuid,
+            parent.origin,
+            now,
+        );
     }
     true
 }
@@ -1791,8 +1887,13 @@ pub(crate) fn tick_active_bullets(host: &mut dyn ServerHost, now: u64) {
     };
 
     let mut kept = Vec::with_capacity(bullets.len());
-    let mut midair_no_collision_hits: Vec<(EntityRef, &'static str, u32, NoCollisionTargetHit)> =
-        Vec::new();
+    let mut midair_no_collision_hits: Vec<(
+        EntityRef,
+        &'static str,
+        u32,
+        [f64; 3],
+        NoCollisionTargetHit,
+    )> = Vec::new();
     for mut b in bullets {
         if b.terminated || now.saturating_sub(b.spawn_tick) > 120 || !host.entity_is_valid(b.entity) {
             continue;
@@ -1800,15 +1901,27 @@ pub(crate) fn tick_active_bullets(host: &mut dyn ServerHost, now: u64) {
         let Some(level) = b.entity.level(host) else {
             continue;
         };
-        if !level.in_place(host) || b.last_step_tick >= now {
+        if !level.in_place(host) || b.last_step_tick == Some(now) {
             kept.push(b);
             continue;
         }
-        b.last_step_tick = now;
 
-        let (Some(pos), Some(vel)) = (b.entity.position(host), b.entity.velocity(host)) else {
+        let (Some(pos), Some(vel_raw)) = (b.entity.position(host), b.entity.velocity(host)) else {
             continue;
         };
+        let moved_sq = (pos[0] - b.prev_pos[0]).powi(2)
+            + (pos[1] - b.prev_pos[1]).powi(2)
+            + (pos[2] - b.prev_pos[2]).powi(2);
+        if moved_sq < 1e-8 && !b.in_water && b.pending_splash.is_none() {
+            kept.push(b);
+            continue;
+        }
+        b.last_step_tick = Some(now);
+        let vel = non_zero_velocity(Some(vel_raw), b.last_vel);
+        b.last_vel = vel;
+        if let Some(rot) = b.entity.rotation(host) {
+            b.last_rot = Some(rot);
+        }
 
         if let Some(entry_pos) = b.pending_splash.take() {
             emit_water_entry_splash(host, level, entry_pos);
@@ -1822,6 +1935,7 @@ pub(crate) fn tick_active_bullets(host: &mut dyn ServerHost, now: u64) {
             b.in_water = true;
             if let Some(next_vel) = step_underwater_bullet_velocity(vel) {
                 let _ = b.entity.set_velocity(host, next_vel);
+                b.last_vel = next_vel;
             } else {
                 if let Some(bubble) = BUBBLE_KEY.get().copied() {
                     let bubble_opts = ParticleOptions::simple(bubble);
@@ -1841,9 +1955,13 @@ pub(crate) fn tick_active_bullets(host: &mut dyn ServerHost, now: u64) {
         } else {
             b.in_water = false;
             let seg_a = b.prev_pos;
+            let step_ray = non_zero_velocity(
+                Some([pos[0] - seg_a[0], pos[1] - seg_a[1], pos[2] - seg_a[2]]),
+                vel,
+            );
             if let Some(nc_hit) = find_first_no_collision_target_hit(host, level, seg_a, pos) {
                 let dim = active_dimension_for_level(host, level);
-                midair_no_collision_hits.push((b.entity, dim, b.shooter_eid, nc_hit));
+                midair_no_collision_hits.push((b.entity, dim, b.shooter_eid, step_ray, nc_hit));
                 kept.push(b);
                 continue;
             }
@@ -1855,10 +1973,9 @@ pub(crate) fn tick_active_bullets(host: &mut dyn ServerHost, now: u64) {
                     find_water_surface_along_ray(host, level, pos, dir, speed)
                 {
                     let step_dist = compute_water_entry_step(speed, s_surf);
-                    let _ = b.entity.set_velocity(
-                        host,
-                        [dir[0] * step_dist, dir[1] * step_dist, dir[2] * step_dist],
-                    );
+                    let next_vel = [dir[0] * step_dist, dir[1] * step_dist, dir[2] * step_dist];
+                    let _ = b.entity.set_velocity(host, next_vel);
+                    b.last_vel = next_vel;
                     b.pending_splash = Some(entry_pos);
                 }
             }
@@ -1874,9 +1991,16 @@ pub(crate) fn tick_active_bullets(host: &mut dyn ServerHost, now: u64) {
         *guard = kept;
     }
 
-    for (ent, dim, shooter_eid, nc_hit) in midair_no_collision_hits {
+    for (ent, dim, shooter_eid, ray_dir, nc_hit) in midair_no_collision_hits {
         let eid = ent.id();
-        handle_bullet_no_collision_impact(host, dim, shooter_eid, nc_hit);
+        handle_bullet_no_collision_impact(
+            host,
+            dim,
+            Some(eid),
+            shooter_eid,
+            nc_hit,
+            Some(ray_dir),
+        );
         let _ = ent.discard(host);
         let mut guard = ACTIVE_BULLETS.lock().unwrap();
         for slot in guard.iter_mut() {
@@ -2049,6 +2173,23 @@ fn fire_rifle(
     else {
         return;
     };
+    let shot_ent = shot.entity();
+    // Align the rifle bore with the shooter's iron-sight line (`eye.y - 0.02` rather than
+    // `ThrowableItemProjectile`'s `eye.y - 0.10` snowball drop) so close-range ADS shots hit
+    // compact `4`-texel buttons and lever handles dead-on.
+    if let Some(eye) = frame
+        .as_ref()
+        .map(|f| f.eye)
+        .or_else(|| player.entity().eye_position(host))
+    {
+        let pre_vel = shot_ent.velocity(host);
+        let pre_rot = shot_ent.rotation(host);
+        if shot_ent.teleport_to(host, [eye[0], eye[1] - 0.02, eye[2]], pre_rot)
+            && let Some(v) = pre_vel
+        {
+            let _ = shot_ent.set_velocity(host, v);
+        }
+    }
 
     let shot_origin = frame
         .as_ref()
@@ -2057,7 +2198,7 @@ fn fire_rifle(
         .or_else(|| player.entity().position(host));
     register_spawned_bullet(
         host,
-        shot.entity(),
+        shot_ent,
         player.entity().id(),
         uuid,
         shot_origin.unwrap_or([0.0; 3]),

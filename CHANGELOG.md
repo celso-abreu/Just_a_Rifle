@@ -4,6 +4,14 @@ Histórico consolidado de evolução do mod (anteriormente *Blackpowder Legacy*,
 
 ---
 
+## `v0.11.3` — Correção Definitiva de Botões, Alavancas, Perfuração, Ricochete & Headshots em Singleplayer (2026-11-22)
+
+### Correções & Ajustes (`src/server.rs`, `src/world_fx.rs`, `src/ballistics.rs`, `src/lib.rs`, `src/exploration.rs`)
+- **Botões (`*_button`) & Alavancas (`minecraft:lever`) de parede e livres:** corrigido o bug em que `entity.velocity(host)` retornava `Some([0.0, 0.0, 0.0])` durante `Hooks::projectile_impact` (quando o motor Horizon move projéteis `Thrown` para `removed`) e em que `tick_active_bullets` pulava o 1º tick de voo (`0 -> 15 m`); projéteis agora preservam `last_vel` / `last_rot`, casam diretamente por `event.projectile`, incluem o envelope 3D do cabo inclinado da alavanca e alinham a saída do cano à linha de mira (`eye.y - 0.02`).
+- **Singleplayer (`event.owner == 0`):** recuperado o `shooter_eid` real do jogador anfitrião no servidor integrado, destravando perfuração de folhas/vidraças/teias de aranha, ricochetes rasantes em pedra/metal, multiplicador `1.5×` de headshot, hitmarkers e conquistas balísticas em modo solo.
+
+---
+
 ## `v0.11.2` — Correções & Ajustes (Patch) (2026-11-28)
 
 ### Correções & Ajustes
