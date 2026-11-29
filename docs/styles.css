@@ -275,22 +275,6 @@ a {
   opacity: 0.55;
 }
 
-.sha-btn {
-  cursor: pointer;
-  background: transparent;
-  border: none;
-  padding: 0.08rem 0.34rem;
-  border-radius: 4px;
-  color: var(--text-muted);
-  font-size: 0.72rem;
-  transition: color 0.18s var(--ease), background 0.18s var(--ease);
-}
-
-.sha-btn:hover {
-  color: var(--gold-light);
-  background: rgba(214, 174, 96, 0.1);
-}
-
 /* Ornamental hairline divider */
 .divider {
   margin: 1.05rem 0 0.95rem;
