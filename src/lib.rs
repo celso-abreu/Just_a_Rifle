@@ -87,8 +87,9 @@ use crate::settings::{
     BackSlingStyle, LevelSoundDecision, SoundChannel,
 };
 use crate::world_fx::{
-    clear_world_effects, handle_bullet_terrain_impact, on_bullet_impact_sync,
-    spawn_spent_casing_from_camera, step_world_effects, submit_world_effects,
+    clear_world_effects, find_first_no_collision_target_hit, handle_bullet_no_collision_impact,
+    handle_bullet_terrain_impact, on_bullet_impact_sync, spawn_spent_casing_from_camera,
+    step_world_effects, submit_world_effects,
 };
 
 // ---------------------------------------------------------------------------
@@ -232,6 +233,13 @@ pub(crate) static TARGET_BLOCK_KEY: OnceLock<BlockKey> = OnceLock::new();
 pub(crate) static DECORATED_POT_BLOCK_KEY: OnceLock<BlockKey> = OnceLock::new();
 pub(crate) static CHORUS_FLOWER_BLOCK_KEY: OnceLock<BlockKey> = OnceLock::new();
 pub(crate) static POINTED_DRIPSTONE_BLOCK_KEY: OnceLock<BlockKey> = OnceLock::new();
+pub(crate) static AIR_BLOCK_KEY: OnceLock<BlockKey> = OnceLock::new();
+pub(crate) static CAVE_AIR_BLOCK_KEY: OnceLock<BlockKey> = OnceLock::new();
+pub(crate) static VOID_AIR_BLOCK_KEY: OnceLock<BlockKey> = OnceLock::new();
+pub(crate) static LEVER_BLOCK_KEY: OnceLock<BlockKey> = OnceLock::new();
+pub(crate) static COBWEB_BLOCK_KEY: OnceLock<BlockKey> = OnceLock::new();
+pub(crate) static STONE_BUTTON_BLOCK_KEY: OnceLock<BlockKey> = OnceLock::new();
+pub(crate) static POLISHED_BLACKSTONE_BUTTON_BLOCK_KEY: OnceLock<BlockKey> = OnceLock::new();
 static PLAYER_ARMS: OnceLock<PlayerArms> = OnceLock::new();
 pub(crate) static RIFLE_MODELS: Mutex<Option<RifleModels>> = Mutex::new(None);
 static CLIENT_ANIM: OnceLock<Mutex<ClientAnimState>> = OnceLock::new();
@@ -360,6 +368,13 @@ impl Hooks for Mod {
         let decorated_pot_block = r.block_key(DECORATED_POT_BLOCK);
         let chorus_flower_block = r.block_key(CHORUS_FLOWER_BLOCK);
         let pointed_dripstone_block = r.block_key(POINTED_DRIPSTONE_BLOCK);
+        let air_block = r.block_key(AIR_BLOCK);
+        let cave_air_block = r.block_key(CAVE_AIR_BLOCK);
+        let void_air_block = r.block_key(VOID_AIR_BLOCK);
+        let lever_block = r.block_key(LEVER_BLOCK);
+        let cobweb_block = r.block_key(COBWEB_BLOCK);
+        let stone_button_block = r.block_key(STONE_BUTTON_BLOCK);
+        let polished_blackstone_button_block = r.block_key(POLISHED_BLACKSTONE_BUTTON_BLOCK);
         r.item_part(winchester, Winchester);
         let _ = RIFLE_KEY.set(winchester);
         let _ = CARTRIDGE_KEY.set(cartridge);
@@ -379,6 +394,13 @@ impl Hooks for Mod {
         let _ = DECORATED_POT_BLOCK_KEY.set(decorated_pot_block);
         let _ = CHORUS_FLOWER_BLOCK_KEY.set(chorus_flower_block);
         let _ = POINTED_DRIPSTONE_BLOCK_KEY.set(pointed_dripstone_block);
+        let _ = AIR_BLOCK_KEY.set(air_block);
+        let _ = CAVE_AIR_BLOCK_KEY.set(cave_air_block);
+        let _ = VOID_AIR_BLOCK_KEY.set(void_air_block);
+        let _ = LEVER_BLOCK_KEY.set(lever_block);
+        let _ = COBWEB_BLOCK_KEY.set(cobweb_block);
+        let _ = STONE_BUTTON_BLOCK_KEY.set(stone_button_block);
+        let _ = POLISHED_BLACKSTONE_BUTTON_BLOCK_KEY.set(polished_blackstone_button_block);
 
         r.register_key_mapping(
             KeyRegistration::new(RELOAD_MAPPING, "key.keyboard.r")
@@ -444,6 +466,18 @@ impl Hooks for Mod {
                 && victim_id != event.owner
                 && let Some(level) = host.level(event.dimension)
             {
+                if let Some((seg_a, _)) = find_active_bullet_ray(host, event.at)
+                    && let Some(nc_hit) =
+                        find_first_no_collision_target_hit(host, level, seg_a, event.at)
+                    && nc_hit.ray.t < 0.999
+                {
+                    handle_bullet_no_collision_impact(host, event.dimension, event.owner, nc_hit);
+                    if let Some(proj) = host.entity(event.projectile) {
+                        let _ = proj.discard(host);
+                    }
+                    return Flow::Cancel;
+                }
+
                 let now = SERVER_TICKS.load(Ordering::Relaxed);
                 consume_bullet_water_splash_on_impact(host, level, event.at);
                 flush_bullet_flyby_on_impact(host, level, event.owner, event.at, Some(victim_id));

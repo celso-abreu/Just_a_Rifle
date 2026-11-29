@@ -5,14 +5,15 @@ use std::sync::atomic::Ordering;
 use std::sync::{Mutex, OnceLock};
 
 use mod_api::{
-    BlockUpdateFlags, CameraType, ClientHost, Compound, GameEventContext, GameRuleValue, Host,
-    HostBlockStates, IPayloadContext, LevelRef, LightCoords, LightLayer, ModelInstance,
+    BlockKey, BlockUpdateFlags, CameraType, ClientHost, Compound, GameEventContext, GameRuleValue,
+    Host, HostBlockStates, IPayloadContext, LevelRef, LightCoords, LightLayer, ModelInstance,
     NeighbourUpdate, Overlay, ParticleOptions, ProjectileImpactEvent, ServerHost, SoundSource, Tag,
     VarInt, WorldDrawContext,
 };
 
 use crate::ballistics::{
-    attached_support_offset, classify_button_shot, evaluate_lever_shot, ButtonShotOutcome,
+    attached_support_offset, classify_button_shot, collect_segment_voxels, evaluate_lever_shot,
+    intersect_segment_with_outline_boxes, ButtonShotOutcome, RayOutlineHit,
 };
 use crate::client_audio::play_local_positional_foley;
 use crate::constants::*;
@@ -22,11 +23,13 @@ use crate::server::{
     try_ricochet_bullet_on_impact,
 };
 use crate::{
-    holding_rifle_recently, is_point_in_water, BulletImpactSync, BELL_BLOCK_KEY,
-    BLOCK_PARTICLE_KEY, BUBBLE_KEY, BUBBLE_POP_KEY, BULLET_IMPACT_SYNC, CHORUS_FLOWER_BLOCK_KEY,
-    CRIT_KEY, DECORATED_POT_BLOCK_KEY, FLAME_KEY, LAST_EJECTOR_VIEW_X, LAST_EJECTOR_VIEW_Y,
-    LAST_EJECTOR_VIEW_Z, LAST_WORLD_FOV_BITS, POINTED_DRIPSTONE_BLOCK_KEY, POOF_KEY,
-    RIFLE_MODELS, SERVER_TICKS, SMOKE_KEY, TARGET_BLOCK_KEY, WHITE_SMOKE_KEY,
+    holding_rifle_recently, is_point_in_water, BulletImpactSync, AIR_BLOCK_KEY, BELL_BLOCK_KEY,
+    BLOCK_PARTICLE_KEY, BUBBLE_KEY, BUBBLE_POP_KEY, BULLET_IMPACT_SYNC, CAVE_AIR_BLOCK_KEY,
+    CHORUS_FLOWER_BLOCK_KEY, COBWEB_BLOCK_KEY, CRIT_KEY, DECORATED_POT_BLOCK_KEY, FLAME_KEY,
+    LAST_EJECTOR_VIEW_X, LAST_EJECTOR_VIEW_Y, LAST_EJECTOR_VIEW_Z, LAST_WORLD_FOV_BITS,
+    LEVER_BLOCK_KEY, POINTED_DRIPSTONE_BLOCK_KEY, POLISHED_BLACKSTONE_BUTTON_BLOCK_KEY, POOF_KEY,
+    RIFLE_MODELS, SERVER_TICKS, SMOKE_KEY, STONE_BUTTON_BLOCK_KEY, TARGET_BLOCK_KEY,
+    VOID_AIR_BLOCK_KEY, WHITE_SMOKE_KEY,
 };
 
 static WORLD_EFFECTS: OnceLock<Mutex<WorldEffectsState>> = OnceLock::new();
@@ -772,9 +775,131 @@ fn bullet_break_permissions(
     (true, drop_items)
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NoCollisionTargetHit {
+    pub(crate) block: [i32; 3],
+    pub(crate) ray: RayOutlineHit,
+}
+
+fn is_air_block_key(block: BlockKey) -> bool {
+    AIR_BLOCK_KEY.get().copied() == Some(block)
+        || CAVE_AIR_BLOCK_KEY.get().copied() == Some(block)
+        || VOID_AIR_BLOCK_KEY.get().copied() == Some(block)
+}
+
+fn is_no_collision_bullet_target(host: &dyn Host, block: BlockKey) -> bool {
+    LEVER_BLOCK_KEY.get().copied() == Some(block)
+        || COBWEB_BLOCK_KEY.get().copied() == Some(block)
+        || STONE_BUTTON_BLOCK_KEY.get().copied() == Some(block)
+        || POLISHED_BLACKSTONE_BUTTON_BLOCK_KEY.get().copied() == Some(block)
+        || host.block_in_tag(block, TAG_BUTTONS).unwrap_or(false)
+        || host.block_in_tag(block, TAG_WOODEN_BUTTONS).unwrap_or(false)
+}
+
+/// Sweeps the bullet segment `seg_a -> seg_b` across all pierced voxels in front-to-back order,
+/// returning the earliest `OutlineShape` hit on a `noCollision` reactive block (`minecraft:lever`,
+/// `*_button`, or `minecraft:cobweb`) that Horizon's `ProjWorld::clip` (`CollisionShape`) skips.
+pub(crate) fn find_first_no_collision_target_hit(
+    host: &dyn Host,
+    level: LevelRef,
+    seg_a: [f64; 3],
+    seg_b: [f64; 3],
+) -> Option<NoCollisionTargetHit> {
+    let voxels = collect_segment_voxels(seg_a, seg_b, MAX_BULLET_RAY_VOXELS);
+    for voxel in voxels {
+        let Some(state) = level.block_state(host, voxel) else {
+            continue;
+        };
+        let bk = state.block();
+        if is_air_block_key(bk) || !is_no_collision_bullet_target(host, bk) {
+            continue;
+        }
+        let Some(boxes) = host.state_outline(state) else {
+            continue;
+        };
+        if boxes.is_empty() {
+            continue;
+        }
+        if let Some(ray) = intersect_segment_with_outline_boxes(
+            voxel,
+            &boxes,
+            seg_a,
+            seg_b,
+            BULLET_SWITCH_OUTLINE_RADIUS,
+        ) {
+            return Some(NoCollisionTargetHit { block: voxel, ray });
+        }
+    }
+    None
+}
+
+struct ImpactParams<'a> {
+    dimension: &'a str,
+    owner: u32,
+    block: [i32; 3],
+    at: [f64; 3],
+    face: [i32; 3],
+}
+
 pub(crate) fn handle_bullet_terrain_impact(
     host: &mut dyn ServerHost,
-    event: &ProjectileImpactEvent<'_>,
+    raw: &ProjectileImpactEvent<'_>,
+) {
+    let Some(level) = host.level(raw.dimension) else {
+        return;
+    };
+    let bullet_ray = find_active_bullet_ray(host, raw.at);
+    let redirected = bullet_ray
+        .and_then(|(seg_a, _)| find_first_no_collision_target_hit(host, level, seg_a, raw.at));
+    let params = if let Some(nc) = redirected {
+        ImpactParams {
+            dimension: raw.dimension,
+            owner: raw.owner,
+            block: nc.block,
+            at: nc.ray.at,
+            face: nc.ray.face,
+        }
+    } else {
+        ImpactParams {
+            dimension: raw.dimension,
+            owner: raw.owner,
+            block: raw.block,
+            at: raw.at,
+            face: raw.face,
+        }
+    };
+    handle_bullet_block_impact(host, level, params, bullet_ray.map(|(_, dir)| dir));
+}
+
+pub(crate) fn handle_bullet_no_collision_impact(
+    host: &mut dyn ServerHost,
+    dimension: &str,
+    owner: u32,
+    nc: NoCollisionTargetHit,
+) {
+    let Some(level) = host.level(dimension) else {
+        return;
+    };
+    let ray_dir = find_active_bullet_ray(host, nc.ray.at).map(|(_, dir)| dir);
+    handle_bullet_block_impact(
+        host,
+        level,
+        ImpactParams {
+            dimension,
+            owner,
+            block: nc.block,
+            at: nc.ray.at,
+            face: nc.ray.face,
+        },
+        ray_dir,
+    );
+}
+
+fn handle_bullet_block_impact(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    event: ImpactParams<'_>,
+    pre_ray_dir: Option<[f64; 3]>,
 ) {
     let face = normalize_cardinal_face(event.face);
     let impact_fx_pos = [
@@ -788,10 +913,8 @@ pub(crate) fn handle_bullet_terrain_impact(
         event.at[2] - f64::from(event.block[2]),
     ];
 
-    let Some(level) = host.level(event.dimension) else {
-        return;
-    };
-    let bullet_ray_dir = find_active_bullet_ray(host, event.at).map(|(_, dir)| dir);
+    let bullet_ray_dir =
+        pre_ray_dir.or_else(|| find_active_bullet_ray(host, event.at).map(|(_, dir)| dir));
     consume_bullet_water_splash_on_impact(host, level, event.at);
     flush_bullet_flyby_on_impact(host, level, event.owner, event.at, None);
 
@@ -832,12 +955,15 @@ pub(crate) fn handle_bullet_terrain_impact(
     let is_dripstone = POINTED_DRIPSTONE_BLOCK_KEY.get().copied() == Some(hit_block)
         || block_id == POINTED_DRIPSTONE_BLOCK;
     let is_tnt = block_id == TNT_BLOCK;
-    let is_lever = block_id == LEVER_BLOCK;
-    let is_cobweb = block_id == COBWEB_BLOCK;
+    let is_lever = LEVER_BLOCK_KEY.get().copied() == Some(hit_block) || block_id == LEVER_BLOCK;
+    let is_cobweb = COBWEB_BLOCK_KEY.get().copied() == Some(hit_block) || block_id == COBWEB_BLOCK;
     let is_glass_pane = is_glass_pane_block(block_id);
     let is_lantern = is_lantern_block(block_id);
     let is_chain = is_chain_block(block_id);
-    let is_button = is_button_block(block_id);
+    let is_button = STONE_BUTTON_BLOCK_KEY.get().copied() == Some(hit_block)
+        || POLISHED_BLACKSTONE_BUTTON_BLOCK_KEY.get().copied() == Some(hit_block)
+        || host.block_in_tag(hit_block, TAG_BUTTONS).unwrap_or(false)
+        || is_button_block(block_id);
     let is_candle_cake = is_candle_cake_block(block_id);
     let in_flower_pots = host.block_in_tag(hit_block, TAG_FLOWER_POTS).unwrap_or(false);
     let in_candles = host.block_in_tag(hit_block, TAG_CANDLES).unwrap_or(false);
