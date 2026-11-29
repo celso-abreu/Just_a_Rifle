@@ -1334,7 +1334,7 @@ mod tests {
             [4, 65, 4],
             &fallback_btn,
             [4.50, 66.40, 6.0],
-            [4.50, 65.00, 4.0],
+            [4.50, 65.00, 4.50],
             BULLET_SWITCH_OUTLINE_RADIUS,
         );
         assert!(floor_hit.is_some());
