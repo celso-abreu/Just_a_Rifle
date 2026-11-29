@@ -571,7 +571,7 @@ pub(crate) fn on_right_click_block(
 
     match (snap.rifle_slot, held_is_rifle, held_opt) {
         // Shelf currently displays a Winchester:
-        (Some(r_slot), false, None) => {
+        (Some(r_slot), _, None) => {
             // Empty hand clicking ANY of the 3 shelf sections retrieves the Winchester!
             let Some(stored_rifle) = snap.slots[r_slot].clone() else {
                 return Flow::Continue;
