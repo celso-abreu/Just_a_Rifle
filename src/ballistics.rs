@@ -370,7 +370,14 @@ pub(crate) fn compute_voxel_ray_exit(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ButtonShotOutcome {
     None,
+    /// Sideways graze (or hitting an already-depressed fragile button): tears the wooden/bamboo/fungus
+    /// button off its mount immediately without emitting a new Redstone press.
     ShatterFragile,
+    /// Inward impact (`dot >= 0.25`) on an unpowered wooden/bamboo/fungus button: slams the button
+    /// inward (`powered=true`) for a brief `4`-tick Redstone pulse before splintering it apart.
+    PressAndShatterFragile,
+    /// Inward impact (`dot >= 0.25`) on an unpowered stone/polished-blackstone button: depresses
+    /// cleanly (`20`-tick pulse) and survives intact.
     PressStone,
 }
 
@@ -564,7 +571,10 @@ pub(crate) fn evaluate_lever_shot(
 }
 
 /// Classifies a `.44-40` impact on any `*_button`:
-/// - Fragile wooden / bamboo / fungus buttons shatter under rifle impact (`ShatterFragile`).
+/// - Fragile wooden / bamboo / fungus buttons act as single-use triggers when unpowered and struck
+///   inward (`dot >= 0.25` -> `PressAndShatterFragile`: depresses & powers Redstone for `4` ticks
+///   before splintering), while sideways grazes or already-powered hits splinter immediately
+///   (`ShatterFragile`).
 /// - Sturdy stone / polished-blackstone buttons depress (`PressStone`) only when unpowered and
 ///   struck along their inward pressing axis toward the supporting block (`dot >= 0.25`).
 pub(crate) fn classify_button_shot(
@@ -581,23 +591,29 @@ pub(crate) fn classify_button_shot(
     }
 
     let is_sturdy_stone = id == "stone_button" || id == "polished_blackstone_button";
-    if !is_sturdy_stone || in_wooden_buttons_tag {
-        return ButtonShotOutcome::ShatterFragile;
-    }
-    if powered {
-        return ButtonShotOutcome::None;
-    }
+    let is_fragile = !is_sturdy_stone || in_wooden_buttons_tag;
 
-    let len_sq = ray_dir[0] * ray_dir[0] + ray_dir[1] * ray_dir[1] + ray_dir[2] * ray_dir[2];
-    if !len_sq.is_finite() || len_sq < 1e-8 {
-        return ButtonShotOutcome::None;
-    }
-    let inv = 1.0 / len_sq.sqrt();
-    let d = [ray_dir[0] * inv, ray_dir[1] * inv, ray_dir[2] * inv];
-    let sup = attached_support_offset(face_prop, facing_prop);
-    let push_into_support =
-        d[0] * f64::from(sup[0]) + d[1] * f64::from(sup[1]) + d[2] * f64::from(sup[2]);
-    if push_into_support >= 0.25 {
+    let inward_press = !powered && {
+        let len_sq = ray_dir[0] * ray_dir[0] + ray_dir[1] * ray_dir[1] + ray_dir[2] * ray_dir[2];
+        if len_sq.is_finite() && len_sq >= 1e-8 {
+            let inv = 1.0 / len_sq.sqrt();
+            let d = [ray_dir[0] * inv, ray_dir[1] * inv, ray_dir[2] * inv];
+            let sup = attached_support_offset(face_prop, facing_prop);
+            let push_into_support =
+                d[0] * f64::from(sup[0]) + d[1] * f64::from(sup[1]) + d[2] * f64::from(sup[2]);
+            push_into_support >= 0.25
+        } else {
+            false
+        }
+    };
+
+    if is_fragile {
+        if inward_press {
+            ButtonShotOutcome::PressAndShatterFragile
+        } else {
+            ButtonShotOutcome::ShatterFragile
+        }
+    } else if inward_press {
         ButtonShotOutcome::PressStone
     } else {
         ButtonShotOutcome::None
@@ -1095,6 +1111,8 @@ mod tests {
 
     #[test]
     fn fragile_buttons_shatter_while_stone_buttons_press_only_on_inward_push() {
+        // Frontal `-Z` shot on unpowered wooden wall button (`facing=south`, attached at `[0, 0, -1]`):
+        // depresses inward for a single-use Redstone pulse before splintering!
         assert_eq!(
             classify_button_shot(
                 "minecraft:oak_button",
@@ -1104,8 +1122,21 @@ mod tests {
                 false,
                 [0.0, 0.0, -15.0]
             ),
-            ButtonShotOutcome::ShatterFragile
+            ButtonShotOutcome::PressAndShatterFragile
         );
+        // Downward `-Y` shot onto unpowered floor bamboo button -> presses then splinters!
+        assert_eq!(
+            classify_button_shot(
+                "minecraft:bamboo_button",
+                false,
+                "floor",
+                "north",
+                false,
+                [0.0, -8.0, -12.0]
+            ),
+            ButtonShotOutcome::PressAndShatterFragile
+        );
+        // Pure sideways `+X` graze on floor bamboo button -> shears off WITHOUT pressing!
         assert_eq!(
             classify_button_shot(
                 "minecraft:bamboo_button",
@@ -1114,6 +1145,18 @@ mod tests {
                 "north",
                 false,
                 [15.0, 0.0, 0.0]
+            ),
+            ButtonShotOutcome::ShatterFragile
+        );
+        // Already-powered wooden button shot mid-press -> splinters immediately!
+        assert_eq!(
+            classify_button_shot(
+                "minecraft:cherry_button",
+                true,
+                "wall",
+                "south",
+                true,
+                [0.0, 0.0, -15.0]
             ),
             ButtonShotOutcome::ShatterFragile
         );

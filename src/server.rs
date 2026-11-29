@@ -51,6 +51,7 @@ struct PendingButtonRelease {
     dimension: String,
     pos: [i32; 3],
     release_tick: u64,
+    shatter: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -71,13 +72,23 @@ pub(crate) fn reset_server_state() {
     PLAYER_SPRINT_SYNC.lock().unwrap().clear();
 }
 
-pub(crate) fn schedule_stone_button_release(dimension: &str, pos: [i32; 3], release_tick: u64) {
+pub(crate) fn schedule_button_followup(
+    dimension: &str,
+    pos: [i32; 3],
+    release_tick: u64,
+    shatter: bool,
+) {
     let mut guard = PENDING_BUTTON_RELEASES.lock().unwrap();
     if let Some(existing) = guard
         .iter_mut()
         .find(|b| b.pos == pos && b.dimension == dimension)
     {
-        existing.release_tick = release_tick;
+        if shatter {
+            existing.shatter = true;
+            existing.release_tick = existing.release_tick.min(release_tick);
+        } else if !existing.shatter {
+            existing.release_tick = release_tick;
+        }
         return;
     }
     if guard.len() >= 128 {
@@ -87,6 +98,7 @@ pub(crate) fn schedule_stone_button_release(dimension: &str, pos: [i32; 3], rele
         dimension: dimension.to_string(),
         pos,
         release_tick,
+        shatter,
     });
 }
 
@@ -110,7 +122,11 @@ pub(crate) fn tick_stone_button_releases(host: &mut dyn ServerHost, now: u64) {
             continue;
         }
         if now >= entry.release_tick {
-            let _ = level.block_tick(host, entry.pos);
+            if entry.shatter {
+                let _ = crate::world_fx::shatter_button_cleanly(host, level, entry.pos, false);
+            } else {
+                let _ = level.block_tick(host, entry.pos);
+            }
         } else {
             kept.push(entry);
         }

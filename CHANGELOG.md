@@ -4,6 +4,14 @@ Histórico consolidado de evolução do mod (anteriormente *Blackpowder Legacy*,
 
 ---
 
+## `v0.11.4` — Botões de Madeira como Gatilho de Uso Único (Acionam e Quebram em Seguida) (2026-11-22)
+
+### Correções & Ajustes (`src/ballistics.rs`, `src/world_fx.rs`, `src/server.rs`, `src/constants.rs`)
+- **Botões de Madeira / Bambu / Fungo (`PressAndShatterFragile`):** disparos frontais (`dot >= 0,25`) agora afundam o botão contra o suporte (`powered=true`), tocam o clique mecânico (`block.wooden_button.click_on`), sustentam um pulso curto de Redstone por `4 ticks` (`0,20 s` / `2` ticks de Redstone — suficiente para portas, pistões, repetidores, ejetores e TNTs) e logo em seguida despedaçam o botão limpando a energia forte do bloco de suporte.
+- **Sabotagem lateral (`ShatterFragile`):** tiros laterais de raspão (`dot < 0,25`) arrancam o botão de madeira sem pressioná-lo, permitindo desarmar mecanismos sem acionar a Redstone; botões maciços de pedra e pedra-negra polida permanecem reutilizáveis (`20 ticks`).
+
+---
+
 ## `v0.11.3` — Correção Definitiva de Botões, Alavancas, Perfuração, Ricochete & Headshots em Singleplayer (2026-11-22)
 
 ### Correções & Ajustes (`src/server.rs`, `src/world_fx.rs`, `src/ballistics.rs`, `src/lib.rs`, `src/exploration.rs`)
