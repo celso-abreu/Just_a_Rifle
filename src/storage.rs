@@ -23,10 +23,10 @@ use std::sync::Mutex;
 
 use mod_api::{
     AttachmentCodec, AttachmentError, AttachmentQueries, AttachmentQueriesMut, AttachmentType,
-    ClientHost, Compound, EntityUuid, Flow, GameEventContext, Hand, Holder, Host, HostSide,
-    HostTransaction, ITEMS, InteractionResult, InventoryMoveItemEvent, ItemResource, ItemStack,
-    LevelRef, ModelInstance, Overlay, PlayLevelSoundAtPositionEvent, PlayerRef,
-    RightClickBlockEvent, ServerHost, SoundSource, Tag, WorldDrawContext,
+    ClientHost, Compound, Flow, GameEventContext, Hand, Holder, Host, HostSide, HostTransaction,
+    ITEMS, InteractionResult, InventoryMoveItemEvent, ItemResource, ItemStack, LevelRef,
+    ModelInstance, Overlay, PlayLevelSoundAtPositionEvent, PlayerRef, RightClickBlockEvent,
+    ServerHost, SoundSource, Tag, WorldDrawContext,
 };
 
 use crate::constants::*;
@@ -312,7 +312,7 @@ fn set_rifle_shelf_flag(
     }
 }
 
-fn is_persisted_rifle_shelf_readonly(host: &dyn ServerHost, pos: [i32; 3]) -> bool {
+fn is_persisted_rifle_shelf_readonly(host: &dyn Host, pos: [i32; 3]) -> bool {
     let Ok(query) = host.query(&RIFLE_SHELVES) else {
         return false;
     };
@@ -352,8 +352,8 @@ fn inspect_shelf_slots(
         let amt = cap.amount(host, idx);
         if amt > 0
             && let Some(res) = cap.resource(host, idx)
+            && let Some(st) = res.to_stack(amt)
         {
-            let st = res.to_stack(amt);
             any_occupied = true;
             if st.item() == rifle_key && rifle_slot.is_none() {
                 rifle_slot = Some(idx);
@@ -464,7 +464,7 @@ pub(crate) fn on_right_click_block(
     let Some(rifle_key) = RIFLE_KEY.get().copied() else {
         return Flow::Continue;
     };
-    let Some(player) = host.player(EntityUuid(event.click.player)) else {
+    let Some(player) = host.player(event.click.player) else {
         return Flow::Continue;
     };
     if player.is_spectator(host).unwrap_or(false) {
@@ -754,9 +754,9 @@ pub(crate) fn on_server_level_sound_for_storage(
 }
 
 /// Enforces Wooden Shelf exclusivity and tracks Decorated Pot transfers during hopper automation
-/// (`Hooks::inventory_move_item`, read-only `host: &dyn ServerHost`).
+/// (`Hooks::inventory_move_item`, read-only `host: &dyn Host`).
 pub(crate) fn on_inventory_move_item(
-    host: &dyn ServerHost,
+    host: &dyn Host,
     event: &mut InventoryMoveItemEvent<'_>,
 ) -> Flow {
     let dim = host.dimension().to_string();

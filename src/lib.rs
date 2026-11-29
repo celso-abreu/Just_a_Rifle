@@ -914,7 +914,7 @@ impl Hooks for Mod {
 
     fn inventory_move_item(
         &self,
-        host: &dyn ServerHost,
+        host: &dyn Host,
         event: &mut InventoryMoveItemEvent<'_>,
     ) -> Flow {
         on_inventory_move_item(host, event)
