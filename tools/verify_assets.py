@@ -103,7 +103,8 @@ def main() -> None:
         )
 
     pages_info_path = ROOT / "docs" / "build-info.json"
-    assert (ROOT / "docs" / "index.html").is_file(), "Missing docs/index.html"
+    index_html_path = ROOT / "docs" / "index.html"
+    assert index_html_path.is_file(), "Missing docs/index.html"
     assert pages_info_path.is_file(), "Missing docs/build-info.json (run tools/build_pages.py --sync-docs)"
     pages_info = json.loads(pages_info_path.read_text())
     assert pages_info.get("version") == ver, (
@@ -112,6 +113,16 @@ def main() -> None:
     assert pages_info.get("sdk_commit") == sdk_sha, (
         f"docs/build-info.json sdk_commit != Cargo.toml sdk ({sdk_sha})"
     )
+    index_html = index_html_path.read_text()
+    assert f'id="dl-badge">v{ver}</span>' in index_html, (
+        f"docs/index.html #dl-badge does not match v{ver}"
+    )
+    assert f'id="foot-version">v{ver}</span>' in index_html, (
+        f"docs/index.html #foot-version does not match v{ver}"
+    )
+
+    import semver_release
+    semver_release.run_self_tests()
 
     # Verify README.md Layout lists exact `src/*.rs` and `tools/*.py` files on disk.
     disk_rs = {p.name for p in (ROOT / "src").glob("*.rs")}

@@ -4,6 +4,18 @@ Histórico consolidado de evolução do mod (anteriormente *Blackpowder Legacy*,
 
 ---
 
+## `v0.11.1` — Poses em 3ª Pessoa (Repouso, Corrida & Mira ADS), Remoção do Som de Flecha e Versionamento SemVer Automático
+
+### Correções & Ajustes (`src/lib.rs`, `src/client_audio.rs`, `assets/just_a_rifle/items/winchester_1873.json`)
+- **Poses em 3ª pessoa (`F5`, boneco da GUI & Multiplayer):** alinhamento da coronha ao ombro na mira ADS com guarda-mão apoiado pela mão secundária, porte relaxado na cintura fora de mira e porte transversal junto ao peito durante corrida (*high-port*), suportando destros, canhotos e mão secundária sem atravessar o torso.
+- **Remoção do som vanilla de flecha (`entity.arrow.hit_player`):** impactos à distância agora tocam exclusivamente o feedback acústico dedicado do rifle (`winchester_headshot_ding`), eliminando o som de arco/flecha.
+
+### Infraestrutura & Versionamento (`tools/semver_release.py`, `.github/workflows/pages.yml`)
+- **Versionamento Semântico (`MAJOR.MINOR.PATCH`) automatizado:** sincronização automática de `Cargo.toml`, `horizon-mod.toml`, `README.md`, `CHANGELOG.md`, `docs/index.html`, `docs/build-info.json`, GitHub Releases e GitHub Pages a cada merge na `main` com base em *Conventional Commits* (`feat!:`/`BREAKING CHANGE:` → `MAJOR`, `feat:` → `MINOR`, `fix:`/`perf:`/`refactor:` → `PATCH`), além de cache-busting `?v=<sha256>` no download do `.hmod`.
+- **Página de download minimalista (`docs/`):** layout refinado em tela única (`efe7bcc`).
+
+---
+
 ## `v0.11.0` — Sistema de Áudio Espacial 3D (`48 kHz`), Reatividade de Mundo (TNT, Folhagens, Escudos, Velas & Sculk), Calor do Cano, Proteção de Reparo e Modularização
 
 ### Sistema Acústico 3D & Multiplayer (`src/client_audio.rs`, `src/server.rs`, `23` `.ogg` `48 kHz`)

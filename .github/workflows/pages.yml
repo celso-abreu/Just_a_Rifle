@@ -9,6 +9,18 @@ on:
   push:
     branches: ["main"]
   workflow_dispatch:
+    inputs:
+      bump:
+        description: "SemVer bump mode (auto = Conventional Commits: major / minor / patch / none)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - patch
+          - minor
+          - major
+          - none
 
 concurrency:
   group: pages-and-release-main
@@ -21,12 +33,28 @@ env:
 
 jobs:
   build:
+    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release):')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Determine Semantic Version & sync manifests
+        id: semver
+        run: python3 tools/semver_release.py ci-prepare --mode "${{ inputs.bump || 'auto' }}"
+
+      - name: Stage local release commit (pre-build)
+        if: steps.semver.outputs.bumped == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.toml horizon-mod.toml README.md CHANGELOG.md docs/index.html docs/build-info.json
+          git commit -m "chore(release): ${{ steps.semver.outputs.tag }} [skip ci]"
 
       - name: Verify manifests and assets
         run: python3 tools/verify_assets.py
@@ -81,35 +109,37 @@ jobs:
             cargo test --lib 2>&1 | tee -a build-log.txt
           fi
 
-      - name: Sync latest GitHub Release with verified .hmod
+      - name: Push version bump & sync GitHub Release
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' horizon-mod.toml | head -n 1)
-          TAG="v$VERSION"
+          TAG="${{ steps.semver.outputs.tag }}"
+          NOTES_FILE="${{ steps.semver.outputs.notes_file }}"
+          TARGET_SHA="$(git rev-parse HEAD)"
+
+          if [ "${{ steps.semver.outputs.bumped }}" = "true" ]; then
+            if git push origin HEAD:main || (git pull --rebase --autostash origin main && git push origin HEAD:main); then
+              TARGET_SHA="$(git rev-parse HEAD)"
+            else
+              echo "::warning::Could not push release commit to main; tagging $GITHUB_SHA instead."
+              TARGET_SHA="$GITHUB_SHA"
+            fi
+          fi
+
           HMOD="target/horizon-mod/just_a_rifle.hmod"
           SHA_FILE="target/horizon-mod/just_a_rifle.hmod.sha256"
           (cd target/horizon-mod && sha256sum just_a_rifle.hmod > just_a_rifle.hmod.sha256)
 
-          python3 - "$TAG" <<'PY' > release-notes.md
-          import re, sys
-          from pathlib import Path
-          tag = sys.argv[1]
-          txt = Path("CHANGELOG.md").read_text(encoding="utf-8")
-          m = re.search(rf"^##\s+`{re.escape(tag)}`[^\n]*\n(.*?)(?=^##\s+`v|\Z)", txt, re.M | re.S)
-          print(m.group(1).strip() if m else f"Automated verified Horizon WASM build for {tag}.")
-          PY
-
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$HMOD" "$SHA_FILE" --clobber
-            gh release edit "$TAG" --latest --notes-file release-notes.md
+            gh release edit "$TAG" --latest --notes-file "$NOTES_FILE"
           else
             gh release create "$TAG" "$HMOD" "$SHA_FILE" \
-              --target "${{ github.sha }}" \
+              --target "$TARGET_SHA" \
               --title "Just a Rifle $TAG" \
-              --notes-file release-notes.md \
+              --notes-file "$NOTES_FILE" \
               --latest
           fi
 

@@ -89,7 +89,11 @@ def build_metadata(hmod_path: Path | None, include_timestamp: bool) -> dict[str,
         ),
         "hmod_filename": hmod_filename,
         "has_bundled_hmod": has_bundled,
-        "bundled_download_url": f"./downloads/{hmod_filename}" if has_bundled else None,
+        "bundled_download_url": (
+            f"./downloads/{hmod_filename}?v={sha256_hex[:12]}"
+            if has_bundled and sha256_hex
+            else (f"./downloads/{hmod_filename}" if has_bundled else None)
+        ),
         "bundled_versioned_url": (
             f"./downloads/{mod_id}-{tag}.hmod" if has_bundled else None
         ),
