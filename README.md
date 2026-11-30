@@ -4,7 +4,7 @@ Just one finely crafted lever-action rifle for [Horizon](https://github.com/hori
 
 **[⬇ Official Download Page (GitHub Pages)](https://celso-abreu.github.io/Just_a_Rifle/)** · **[Latest Release (`.hmod`)](https://github.com/celso-abreu/Just_a_Rifle/releases/latest)**
 
-**v0.12.0 — articulated multi-part Winchester 1873 (`body`, `lever`, `hammer`, `trigger`, `gate`, `cartridge`, + 3D LOD meshes), 3D Saddle Scabbards & pack-animal `.44-40` chest resupply, mounted cavalry ballistics & gallop sway, `.44-40` terminal ballistics (`14` base / `21` `1.5×` sub-tick ray-AABB headshots, smooth `> 40 m` falloff, foliage perforation, shield impact & TNT detonation), 3D spatial acoustic system (`23` `48 kHz` CC0 `.ogg` assets: supersonic cracks, Doppler whizzes, cave/valley echoes, indoor blast concussion & multiplayer 3D foley), barrel heat & water quenching, dual-zone candle wick vs. wax-burst physics, Sculk/Warden vibrations, Illager ammo drops, 15 advancements + structure chest loot, 33-option Mod Config, and `en_us` / `pt_br` / `pt_pt` localization.**
+**v0.13.0 — articulated multi-part Winchester 1873 (`body`, `lever`, `hammer`, `trigger`, `gate`, `cartridge`, + 3D LOD meshes), 3D Saddle Scabbards & pack-animal `.44-40` chest resupply, mounted cavalry ballistics & gallop sway, `.44-40` terminal ballistics (`14` base / `21` `1.5×` sub-tick ray-AABB headshots, smooth `> 40 m` falloff, foliage perforation, shield impact & TNT detonation), 3D spatial acoustic system (`23` `48 kHz` CC0 `.ogg` assets: supersonic cracks, Doppler whizzes, cave/valley echoes, indoor blast concussion & multiplayer 3D foley), barrel heat & water quenching, dual-zone candle wick vs. wax-burst physics, Sculk/Warden vibrations, Illager ammo drops, 15 advancements + structure chest loot, 33-option Mod Config, and `en_us` / `pt_br` / `pt_pt` localization.**
 
 ## How it plays
 
@@ -59,10 +59,10 @@ On every push/merge to `main`, `.github/workflows/pages.yml` runs `tools/semver_
 ## Layout
 
 ```text
-horizon-mod.toml            # manifest: id = "just_a_rifle", version 0.12.0, homepage/issues/credits
+horizon-mod.toml            # manifest: id = "just_a_rifle", version 0.13.0, homepage/issues/credits
 icon.png                    # 256x256 western brass package icon rendered from the 3D rifle & .44-40 art
 Cargo.toml                  # wasm code crate + pinned Horizon SDK (f1bb66f)
-CHANGELOG.md                # version history (v0.5.0 -> v0.12.0)
+CHANGELOG.md                # version history (v0.5.0 -> v0.13.0)
 NEXT.md                     # v1.0.0 milestone roadmap (gunsmithing & brass reloading loop)
 SOUND-CREDITS.md            # CC0 / Public Domain attribution for all 23 48 kHz .ogg audio files
 src/

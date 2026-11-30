@@ -4,6 +4,16 @@ Histórico consolidado de evolução do mod (anteriormente *Blackpowder Legacy*,
 
 ---
 
+## `v0.13.0` — Novas Funcionalidades (Minor) (2026-11-29)
+
+### Novidades
+- **`storage`:** armory display & storage + private Dev / public Community architecture (`0584387`)
+
+### Manutenção & Infraestrutura
+- **`repo`:** restore single-repository checkpoint (3db4a08) (`820fe11`)
+
+---
+
 ## `v0.12.0` — Cavalaria & Alforjes: Coldre de Sela 3D, Recarga em Baús de Carga, Tiro Montado e 15ª Conquista (2026-11-22)
 
 ### Novos Sistemas de Jogo (`src/cavalry.rs`, `src/server.rs`, `src/pose.rs`, `src/hud.rs`, `src/exploration.rs`, `src/lib.rs`)
