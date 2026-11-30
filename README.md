@@ -1,100 +1,109 @@
-# Just a Rifle — Repositório de Desenvolvimento (Privado)
+# Just a Rifle
 
-> **USO INTERNO DE DESENVOLVIMENTO · TODOS OS DIREITOS RESERVADOS (`LICENSE`)**
-> Este repositório contém o código-fonte Rust (`src/`), o modelo 3D editável do Blockbench (`models/winchester_1873.bbmodel`), os scripts internos de conversão/verificação (`tools/`) e a pipeline privada de compilação WebAssembly.
-> Os jogadores e a comunidade acessam **exclusivamente** o **Repositório Público de Comunidade**, que recebe apenas o binário compilado `just_a_rifle.hmod`, o site de download e as notas de versão.
+Just one finely crafted lever-action rifle for [Horizon](https://github.com/horizon-rust/horizon) (Minecraft: Java Edition 26.3 in Rust) — no bloated gunpack, packaged as a single lightweight WebAssembly `.hmod`.
 
-**v0.12.0 — Repositório de engenharia da carabina Winchester 1873 (`.44-40 WCF`) para Horizon (Minecraft: Java Edition 26.3, SDK `f1bb66f`).**
+**[⬇ Official Download Page (GitHub Pages)](https://celso-abreu.github.io/Just_a_Rifle/)** · **[Latest Release (`.hmod`)](https://github.com/celso-abreu/Just_a_Rifle/releases/latest)**
 
----
+**v0.12.0 — articulated multi-part Winchester 1873 (`body`, `lever`, `hammer`, `trigger`, `gate`, `cartridge`, + 3D LOD meshes), 3D Saddle Scabbards & pack-animal `.44-40` chest resupply, mounted cavalry ballistics & gallop sway, `.44-40` terminal ballistics (`14` base / `21` `1.5×` sub-tick ray-AABB headshots, smooth `> 40 m` falloff, foliage perforation, shield impact & TNT detonation), 3D spatial acoustic system (`23` `48 kHz` CC0 `.ogg` assets: supersonic cracks, Doppler whizzes, cave/valley echoes, indoor blast concussion & multiplayer 3D foley), barrel heat & water quenching, dual-zone candle wick vs. wax-burst physics, Sculk/Warden vibrations, Illager ammo drops, 15 advancements + structure chest loot, 33-option Mod Config, and `en_us` / `pt_br` / `pt_pt` localization.**
 
-## Arquitetura de 2 Repositórios (`Desenvolvimento` ➔ `Comunidade`)
+## How it plays
 
-| Camada | Repositório de Desenvolvimento *(Este repo — Privado)* | Repositório de Comunidade *(Público)* |
-| :--- | :--- | :--- |
-| **Visibilidade** | **Privado** (`All Rights Reserved`) | **Público** |
-| **Conteúdo** | `src/*.rs`, `models/*.bbmodel`, `assets/`, `data/`, `tools/*.py`, `Cargo.toml`, `horizon-mod.toml`, `NEXT.md` | `docs/` (GitHub Pages), `README.md` público, `CHANGELOG.md`, `LICENSE`, `SOUND-CREDITS.md`, templates de Issues e Releases `.hmod` |
-| **Compilação** | GitHub Actions compila `mod.wasm` + `just_a_rifle.hmod` e roda testes | Nenhuma compilação Rust; apenas publica `docs/` no GitHub Pages em ~8s |
-| **Proteção de IP** | `tools/build_community.py` bloqueia qualquer arquivo `.rs`, `.bbmodel`, `.py`, `.wasm` solto ou `Cargo.toml` antes da exportação | Comunidade vê somente o pacote final `.hmod` nas Releases + changelogs |
+- Craft the **Winchester 1873** (iron ingots, oak planks, a stick, and a tripwire hook) and **.44-40 Cartridges** (gunpowder + copper ingot + iron nugget, 6 at a time) — discover forgotten unloaded rifles and `.44-40` stashes inside **Abandoned Mineshafts, Pillager Outposts, Woodland Mansions, Dungeons, and Desert Pyramids**, or recover `.44-40` rounds from **Illagers** felled by your Winchester (scaling with Looting).
+- The tubular magazine holds **8 rounds**; a brass bar under the item icon, smart item tooltips (showing loaded rounds, live reserve, ballistics, and your current keybinds while hiding raw `F3+H` durability), and a configurable western HUD counter (`8 / 8 │ 36`, or `∞` in Creative) track loaded vs. reserve `.44-40` rounds. Vanilla **Anvil / Grindstone / Crafting / Mending** repair is guarded so item `damage` (`0..=8` loaded rounds) can never be corrupted or duplicated, while custom Anvil renaming preserves exact loaded ammunition.
+- **Hold right click** (or toggle via **Options > Mods > Just a Rifle > Config**) to shoulder and aim down sights: the vanilla HUD crosshair (`minecraft:crosshair`) disappears automatically, the cocked hammer clears the sight line, and the rear notch + front blade (`alca_entalhe_base` + `massa_lamina`) slide dead-center onto the screen via FPS-independent second-order dynamics while FOV zooms (`0.67`), mouse turn sensitivity scales proportionally, and a subtle vignette frames the view.
+- **Left click** fires one `.44-40` round (`15.0` b/t = `300 m/s`, `14.0` base damage, **`1.5×` = `21.0` damage on sub-tick 3D ray-AABB headshots** with cranial crit sparks & crimson-gold hitmarker, and smooth Hermite distance falloff beyond `40 m`):
+  - **3D Spatial Acoustics**: supersonic N-wave bullet cracks (`>= 2.2 b/t`) and subsonic Doppler whizzes at closest approach, sky-light & ceiling-probed cave slapback vs. rolling valley echoes with `340 m/s` speed-of-sound arrival delay, optional indoor blast concussion muffling, and distinct soft-lead body vs. metallic armor/shield impact cues.
+  - **World & Combat Physics**: perforates up to 2 thin obstacles per shot (`#minecraft:leaves` at `0.72×`, `glass_pane` at `0.78×`, `cobweb` at `0.80×` speed retention), skips once on shallow (`<= 25°`) grazing ricochets off dry Metal/Stone with sparks & Doppler `whiz`, toggles **Levers** strictly when hitting the lever shaft along its mechanical throw direction (clacking harmlessly off the cobblestone base or into the stop), slams fragile **Wooden/Bamboo/Fungus Buttons** inward on frontal hits for a single-use `4`-tick Redstone pulse before splintering them apart (shearing them off cleanly without activating on sideways grazes) while depressing sturdy **Stone/Blackstone Buttons** intact (`20`-tick Redstone pulse), severs **Hanging Lantern** top chains/collars to drop the lantern while center hits burst the glass lamp in flames, shoves iron **Minecarts** along rails with metallic sparks, slides `.44-40` brass casings across **Ice** while muffling them in **Snow/Mud/Wool**, knocks back and wears raised Shields (`6..10` durability), primes dry TNT blocks (`18`-tick short fuse) and detonates TNT Minecarts, rings Bells, chimes `15`-power Target bullseyes, snuffs lit Candle wicks cleanly on top grazes while bursting wax bodies on center/base hits, shatters pots/dripstone, emits attributed Sculk/Warden vibrations, and builds **barrel heat** on rapid fire (wisping smoke and hissing steam if dipped into water).
+- **R** (remappable in **Options > Controls**) runs a **continuous per-cartridge reload loop** through the King's side loading gate (`porta_B`), finishing with a full lever rack when reloading from `0 / 8`. When your personal inventory runs dry of `.44-40` cartridges, pressing **R** while riding or standing within `3.5` blocks of a chested **Mule, Donkey, Llama, or Trader Llama** draws `.44-40` cartridges straight from its saddlebags without dismounting or opening an inventory GUI. Firing mid-reload immediately interrupts the reload when `>= 1` round is already chambered.
+- **G** (remappable in **Options > Controls**) — or **Sneak + Right-Click** on a saddled **Horse, Mule, Donkey, Camel, or Skeleton/Zombie Horse** — stows, draws, or swaps a **Winchester 1873** in a **3D Saddle Scabbard** angled along the mount's flank (`winchester_sling` / `winchester_draw` foley), preserving loaded `.44-40` rounds, enchantments, and custom names across saves and dropping intact if the saddle is removed or the mount dies. Mounted gunplay clears your own mount's head/neck hitbox cleanly, sways with 3-beat gallop cadence (dampened in ADS or halted in the saddle), and spooks untamed wild horses/llamas on live gunshots while tamed mounts stand firm.
+- **I** (remappable in **Options > Controls**) plays a 3.4-second **weapon inspection** sequence showing both sides of the receiver, walnut stock, and brass carrier.
+- **F** (swap to off-hand) **slings the rifle diagonally across the player's back** in 3rd-person (`44°` barrel-up / stock-down, adapting depth automatically over chest armor), while main-hand 3rd-person (`F5` & multiplayer) transitions dynamically across **5 two-handed postures** with synchronized remote 3D Mono reload/lever foley and brass casing ejection.
+- **Armory Display & Storage**: **Item Frames** (`~0.98`-block true Carbine scale) and **Wooden Shelves** (`~0.975`-block horizontal gun-rack occupying all 3 shelf slots exclusively from center `slot 1`, retrievable from any section and guarded against mixed items/hoppers) showcase the full-size Winchester, while storing a Winchester inside a **Decorated Pot** leaves its blued-steel muzzle crown and front sight peeking subtly out of the pot's neck.
 
-### Fluxo Automático de Publicação (`publish-community.yml`)
-1. Durante o desenvolvimento, branches de trabalho rodam apenas `.github/workflows/build-mod.yml`, gerando artefatos internos de teste (`just_a_rifle-hmod`) sem tocar na comunidade.
-2. Ao fazer merge/push na `main` (ou acionar **Actions > Release & Sync Community** manualmente):
-   - `tools/semver_release.py` calcula a próxima versão SemVer (`MAJOR.MINOR.PATCH`) e sincroniza manifestos, `CHANGELOG.md` e o template `community/`;
-   - `tools/verify_assets.py` audita manifestos, licença, JSONs, áudios `48 kHz`, PNGs e a trava anti-vazamento do pacote de comunidade;
-   - `cargo horizon-mod build --wasm` + `cargo horizon-mod check` + `cargo test --lib` geram e validam `just_a_rifle.hmod`;
-   - Se `COMMUNITY_REPO_TOKEN` estiver configurado nos Secrets deste repositório, o workflow mescla de forma **não-destrutiva** apenas `docs/mods/just_a_rifle/` no catálogo multi-mod configurado em `COMMUNITY_REPO` (padrão: `celso-abreu/horizon-mods`), reconstrói o `docs/catalog.json` preservando todos os outros mods e publica a **GitHub Release `just_a_rifle-vX.Y.Z`** (`just_a_rifle.hmod` + `.sha256`).
+## Build and test
 
----
-
-## Build, Verificação e Testes Locais
-
-Requisitos: Rust `1.95+`, Horizon Launcher e `cargo-horizon-mod` no commit pinado do SDK:
+You need Rust 1.95+, the Horizon launcher, and `cargo-horizon-mod`:
 
 ```sh
 cargo install --locked --git https://github.com/horizon-rust/horizon --rev f1bb66f353cf67f2aa4665293fc75c8d91186fc7 cargo-horizon-mod
-python3 tools/verify_assets.py                        # valida licença, manifestos, JSONs, áudios 48 kHz, idiomas e trava anti-vazamento
-cargo horizon-mod build --wasm                        # baixa o SDK em .horizon/, compila mod.wasm e empacota target/horizon-mod/just_a_rifle.hmod
+python3 tools/verify_assets.py          # verifies manifests, JSONs, 48 kHz .ogg audio, credits, lang & PNGs
+cargo horizon-mod build --wasm          # fetches the pinned SDK into .horizon/, writes mod.wasm, packs target/horizon-mod/just_a_rifle.hmod
 cargo horizon-mod check target/horizon-mod/just_a_rifle.hmod
-cargo test --lib                                      # executa a suíte de testes unitários em Rust
-python3 tools/build_community.py --export _community_dist --hmod target/horizon-mod/just_a_rifle.hmod
-cargo horizon-mod run                                 # compila e abre o Horizon com o mod ativo para teste local
+cargo test --lib                        # runs pure-Rust ballistics, audio, HUD, skin, settings, exploration & VFX unit tests
+cargo horizon-mod run                   # builds and starts the game with the mod on
 ```
 
-### Ferramentas de Asset & Modelo 3D
-```sh
-python3 tools/bbmodel_convert.py                      # reconverte models/winchester_1873.bbmodel -> JSONs item/special + rifle_texture.png
-python3 tools/make_textures.py                        # regenera icon.png, cartridge_44.png, bullet.png e bullet_hole.png
-python3 tools/semver_release.py analyze               # inspeciona commits desde a última tag v* e prevê o próximo bump SemVer
-```
+Or copy the `.hmod` into the game folder's `horizon-mods/` and add `mod.just_a_rifle:true` to `horizon-mods.txt`.
 
----
+The Horizon build this mod targets is pinned in `Cargo.toml` (`[package.metadata.horizon] sdk`, Nightly 2026-11-22, `f1bb66f`). `cargo horizon-mod update` moves the pin.
 
-## Versionamento Semântico (`MAJOR.MINOR.PATCH`)
+## Installing
 
-- **1º dígito — `MAJOR` (`X.0.0`, mudança estrutural / marco principal):** `<type>!:` (ex.: `feat!:`), `BREAKING CHANGE:` ou `[major]`.
-- **2º dígito — `MINOR` (`X.Y.0`, nova funcionalidade):** `feat:` / `feat(escopo):` alterando arquivos do mod, ou `[minor]`.
-- **3º dígito — `PATCH` (`X.Y.Z`, correção, ajuste fino, pose, áudio, performance):** `fix:`, `perf:`, `refactor:`, `[patch]` ou qualquer outro commit que toque em `src/`, `assets/`, `data/` ou `models/`.
+This is a **wasm** mod: install the packaged `.hmod`, no build needed.
 
----
+1. Download `just_a_rifle.hmod` from the **[Download Page](https://celso-abreu.github.io/Just_a_Rifle/)** (or [GitHub Releases](https://github.com/celso-abreu/Just_a_Rifle/releases/latest)).
+2. Drop it into the instance's **`horizon-mods/`** folder (from the launcher: open the instance and use **Open the instance folder**; create `horizon-mods` if missing).
+3. Play — wasm mods need no native-code consent.
+
+Note: the launcher's *Add a native mod from GitHub* dialog is for **native** mods only; it refuses wasm packages (`not a native package`). Every push to `main` automatically verifies, publishes the latest release `.hmod`, and updates GitHub Pages via `.github/workflows/pages.yml` (tagged releases also run `.github/workflows/release.yml`).
+
+## CI & Semantic Versioning (`MAJOR.MINOR.PATCH`)
+
+Every push verifies manifests, `icon.png`, `48 kHz` Mono/Stereo `.ogg` audio & `SOUND-CREDITS.md` parity, LOD meshes, advancements, settings, and localization (`python3 tools/verify_assets.py`), builds and checks the mod (`cargo horizon-mod build --wasm` + `cargo horizon-mod check`), and runs the crate's unit test suite (`cargo test --lib`) on GitHub Actions (`.github/workflows/build-mod.yml`), reusing cached tool, SDK, toolchain, and Cargo layers between runs. The checked `just_a_rifle.hmod` is downloadable from the run's artifacts.
+
+On every push/merge to `main`, `.github/workflows/pages.yml` runs `tools/semver_release.py` before compiling `mod.wasm` so `Cargo.toml`, `horizon-mod.toml`, `CHANGELOG.md`, `README.md`, GitHub Releases, and GitHub Pages stay automatically versioned under **Semantic Versioning 2.0 + Conventional Commits**:
+- **1st digit — `MAJOR` (`X.0.0`, advanced / breaking / milestone):** `<type>!:` (e.g. `feat!:`), `BREAKING CHANGE:`, or `[major]`.
+- **2nd digit — `MINOR` (`X.Y.0`, medium / new feature):** `feat:` / `feat(scope):` touching mod files, or `[minor]`.
+- **3rd digit — `PATCH` (`X.Y.Z`, basic / fix & polish):** `fix:`, `perf:`, `refactor:`, `[patch]`, or any other mod code/asset change (`src/`, `assets/`, `data/`). Website/docs-only commits keep the current `.hmod` version unchanged.
 
 ## Layout
 
 ```text
-horizon-mod.toml            # manifest: id = "just_a_rifle", version 0.12.0, All Rights Reserved
-icon.png                    # ícone 256x256 de pacote com alpha binário
-Cargo.toml                  # crate Wasm + SDK Horizon pinado (f1bb66f)
-LICENSE                     # licença proprietária (Todos os Direitos Reservados + uso pessoal .hmod)
+horizon-mod.toml            # manifest: id = "just_a_rifle", version 0.12.0, homepage/issues/credits
+icon.png                    # 256x256 western brass package icon rendered from the 3D rifle & .44-40 art
+Cargo.toml                  # wasm code crate + pinned Horizon SDK (f1bb66f)
 CHANGELOG.md                # version history (v0.5.0 -> v0.12.0)
-NEXT.md                     # roadmap interno para v1.0.0 (armeiro & recarga de latão .44-40)
-SOUND-CREDITS.md            # créditos CC0 / Domínio Público dos 23 arquivos .ogg 48 kHz
+NEXT.md                     # v1.0.0 milestone roadmap (gunsmithing & brass reloading loop)
+SOUND-CREDITS.md            # CC0 / Public Domain attribution for all 23 48 kHz .ogg audio files
 src/
-  lib.rs                    # entry point, payloads de rede, shared keys, poses 3ª pessoa & Hooks
-  constants.rs              # IDs, constantes balísticas & pivôs exatos [0..16] do Blockbench
-  ballistics.rs             # headshots 3D sub-tick ray-AABB, desgaste de escudo, folhagem & falloff
-  cavalry.rs                # coldre de sela 3D, reabastecimento em animais de carga & tiro montado
-  settings.rs               # registro das 33 opções em Options > Mods > Config & mixer de áudio
-  skin.rs                   # decodificador Mojang Base64 + SHA-1 UTF-16LE & fallback de 18 skins
-  arms.rs                   # malhas de braço e manga 1ª pessoa slim (3x12x4) / wide (4x12x4)
-  pose.rs                   # molas de 2ª ordem, máquina de estados TAC, cinemática de mãos e mira
-  client_audio.rs           # cancelamento de foley rastreado, concussão interna & handlers de sync
-  hud.rs                    # contador western de munição, hitmarker de headshot, vinheta ADS & tooltips
-  storage.rs                # estante horizontal exclusiva de 3 slots & ponta do cano em Vaso Decorado
-  world_fx.rs               # alvos reativos, física de velas/TNT/botões/lanternas, decalques & estojos
-  exploration.rs            # loot em estruturas, drops de Illagers & 15 conquistas
-  server.rs                 # disparo autoritativo, acústica 3D, aquecimento/têmpera & loop de recarga
-data/just_a_rifle/          # conquistas, itens, entidade de projétil, aba criativa & receitas
-assets/just_a_rifle/        # modelos 3D + LODs, submodelos special/, texturas, sons 48 kHz & idiomas
-models/
-  winchester_1873.bbmodel   # fonte 3D editável original do Blockbench (exclusiva do repo de Dev)
-community/                  # template sanitizado exportado para o Repositório Público de Comunidade
-  README.md                 # README público voltado aos jogadores (download, instalação, controles)
-  docs/                     # site minimalista de download (GitHub Pages do repo de Comunidade)
-  .github/                  # workflow estático de Pages + formulários de Bug Report e Sugestão
+  lib.rs                    # entry point, network payloads, shared keys, 3rd-person poses & Hooks
+  constants.rs              # IDs, ballistics & exact Blockbench [0..16] texel pivots
+  ballistics.rs             # sub-tick 3D ray-AABB headshots, shield wear, foliage & falloff math
+  cavalry.rs                # 3D saddle scabbard, pack-animal .44-40 resupply & mounted gunplay
+  settings.rs               # Options > Mods > Config 33-setting registry & per-channel audio mixer
+  skin.rs                   # Mojang Base64 + UTF-16LE SHA-1 decoder & 18-skin fallback
+  arms.rs                   # 1st-person slim (3x12x4) / wide (4x12x4) arm & sleeve meshes
+  pose.rs                   # 2nd-order springs, TAC state machine, hands & sight kinematics
+  client_audio.rs           # tracked foley cancellation, indoor blast concussion & sync handlers
+  hud.rs                    # western brass ammo HUD, headshot hitmarker, ADS vignette & tooltips
+  storage.rs                # full-shelf horizontal gun-rack exclusivity & Decorated Pot muzzle tip
+  world_fx.rs               # reactive targets, candle/TNT/leaf FX, decals & 3D brass casings
+  exploration.rs            # structure chest loot, Illager .44-40 drops & 15 advancements
+  server.rs                 # authoritative firing, acoustics, barrel heat, water & reload loop
+data/just_a_rifle/
+  advancement/              # 15 western/marksman advancements + recipe unlocks
+  horizon/item/             # winchester_1873, cartridge_44, bullet (item declarations)
+  horizon/entity_type/      # bullet: thrown projectile (snowball template, 14.0 base damage)
+  horizon/creative_tab/     # the mod's creative tab ("Just a Rifle")
+  recipe/                   # rifle + cartridge recipes
+assets/just_a_rifle/
+  items/                    # 26.3 item definitions (routes GUI/ground/3rd-person to fast 3D LOD)
+  models/item/              # full 336-element first-person mesh + 40-element 3D LOD item mesh
+  models/special/           # 10 standalone sub-models: body, body_lod, lever, hammer, trigger,
+                            #   gate, cartridge, spent casing, pot muzzle tip & terrain bullet-hole decal
+  textures/item/            # 32x32 cartridge & bullet, 16x16 cutout bullet hole + 1024x1024 rifle sheet
+  sounds/ + sounds.json     # 20 sound events across 23 48 kHz CC0 .ogg files + localized subtitles
+  lang/                     # en_us, pt_br, pt_pt (145 keys: items, tooltips, 33 settings, 15 advancements)
+models/winchester_1873.bbmodel  # Blockbench source of the rifle's 3D model
+docs/                       # Minimalist GitHub Pages download screen (PT-BR / EN & live release sync)
 tools/
-  verify_assets.py          # verificador de licença, manifestos, JSONs, Vorbis 48 kHz, PNGs e anti-leak
-  semver_release.py         # analisador SemVer + Conventional Commits & sincronizador de versão
-  build_community.py        # sincroniza community/ e exporta pacote público auditado sem código-fonte
-  make_textures.py          # gerador determinístico em Python puro para texturas de item, decal & ícone
-  bbmodel_convert.py        # converte o .bbmodel em JSONs item/special e rifle_texture.png
+  verify_assets.py          # zero-dependency manifest, JSON, 48 kHz Vorbis, credits, lang & PNG verifier
+  semver_release.py         # SemVer (MAJOR.MINOR.PATCH) + Conventional Commits analyzer & manifest sync
+  build_pages.py            # syncs docs/build-info.json & bundles .hmod + SHA-256 into GitHub Pages
+  make_textures.py          # deterministic pure-Python generator for item, decal & icon.png art
+  bbmodel_convert.py        # converts the .bbmodel into item/special JSONs and rifle_texture.png
 ```
+
+## Roadmap to `v1.0.0`
+
+See [NEXT.md](NEXT.md) — realistic gunsmithing crafting (`Octagonal Barrel` + `Receiver & Lever` + `Walnut Stock`) and optional spent `.44-40` brass casing recovery & reloading economy.

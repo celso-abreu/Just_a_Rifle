@@ -1,0 +1,381 @@
+:root {
+  --bg: #0b0806;
+  --surface: rgba(24, 17, 13, 0.82);
+  --surface-strong: rgba(16, 11, 8, 0.94);
+  --gold: #d6ae60;
+  --gold-light: #edd08d;
+  --gold-deep: #b88a36;
+  --line: rgba(214, 174, 96, 0.2);
+  --line-soft: rgba(214, 174, 96, 0.11);
+  --text: #f6efe4;
+  --text-muted: #b0a08c;
+  --text-dim: #796a58;
+  --emerald: #6bc489;
+  --radius-card: 16px;
+  --radius-btn: 11px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background:
+    radial-gradient(540px 380px at 50% 18%, rgba(214, 174, 96, 0.09), transparent 72%),
+    radial-gradient(900px 600px at 50% 0%, rgba(166, 108, 56, 0.06), transparent 65%),
+    linear-gradient(180deg, #110c09 0%, #090705 100%);
+  color: var(--text);
+}
+
+.pixel-art {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+code,
+.mono {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* Page frame */
+.page {
+  min-height: 100dvh;
+  max-width: 760px;
+  margin-inline: auto;
+  padding: 1.35rem 1.5rem 1.6rem;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 2rem;
+}
+
+/* Whisper-quiet top bar */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.48rem;
+  padding: 0.28rem 0.68rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--line-soft);
+  letter-spacing: 0.01em;
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--emerald);
+  box-shadow: 0 0 8px rgba(107, 196, 137, 0.75);
+}
+
+.top-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.9rem;
+}
+
+.top-actions a {
+  color: var(--text-muted);
+  transition: color 0.2s var(--ease);
+}
+
+.top-actions a:hover {
+  color: var(--gold-light);
+}
+
+.lang-toggle {
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--gold-light);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.24rem 0.66rem;
+  font-size: 0.73rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  transition: border-color 0.2s var(--ease), background 0.2s var(--ease);
+}
+
+.lang-toggle:hover {
+  border-color: var(--gold);
+  background: rgba(214, 174, 96, 0.1);
+}
+
+/* Center stage */
+.stage {
+  width: min(476px, 100%);
+  margin-inline: auto;
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.emblem-wrap {
+  position: relative;
+  margin-bottom: 1.15rem;
+}
+
+.emblem {
+  display: block;
+  width: 112px;
+  height: 112px;
+  border-radius: 8px;
+  filter:
+    drop-shadow(0 20px 36px rgba(0, 0, 0, 0.72))
+    drop-shadow(0 0 28px rgba(214, 174, 96, 0.12));
+  transition: transform 0.35s var(--ease);
+}
+
+.emblem:hover {
+  transform: translateY(-2px);
+}
+
+.overline {
+  margin: 0 0 0.4rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.2em;
+  color: var(--gold);
+}
+
+.title {
+  margin: 0 0 0.55rem;
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  font-weight: 400;
+  font-size: clamp(2.15rem, 5vw, 2.85rem);
+  line-height: 1.08;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+
+.subtitle {
+  margin: 0 0 1.75rem;
+  max-width: 39ch;
+  font-size: 0.95rem;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+/* Jewel Download Card */
+.card {
+  width: 100%;
+  background: linear-gradient(180deg, var(--surface) 0%, var(--surface-strong) 100%);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  padding: 1.35rem 1.4rem 1.3rem;
+  box-shadow:
+    0 28px 64px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 241, 210, 0.07);
+  backdrop-filter: blur(14px);
+}
+
+.btn-download {
+  width: 100%;
+  min-height: 54px;
+  padding: 0.78rem 1.05rem 0.78rem 1.2rem;
+  border-radius: var(--radius-btn);
+  background: linear-gradient(180deg, #ebd090 0%, #cca14d 100%);
+  border: 1px solid rgba(255, 238, 196, 0.75);
+  color: #161008;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.96rem;
+  font-weight: 650;
+  box-shadow:
+    0 10px 28px rgba(204, 161, 77, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
+  transition: transform 0.2s var(--ease), filter 0.2s var(--ease), box-shadow 0.2s var(--ease);
+}
+
+.btn-download:hover {
+  transform: translateY(-1.5px);
+  filter: brightness(1.04);
+  box-shadow:
+    0 14px 34px rgba(214, 174, 96, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.btn-download:active {
+  transform: translateY(0);
+}
+
+.btn-download-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.58rem;
+  text-align: left;
+}
+
+.btn-download-main code {
+  font-size: 0.9em;
+  font-weight: 700;
+}
+
+.dl-icon {
+  flex-shrink: 0;
+}
+
+.btn-download-badge {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 0.2rem 0.54rem;
+  border-radius: 999px;
+  background: rgba(22, 16, 8, 0.14);
+  color: #161008;
+}
+
+/* Quiet single-line metadata */
+.build-meta {
+  margin-top: 0.8rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem 0.5rem;
+  font-size: 0.73rem;
+  color: var(--text-dim);
+}
+
+.sep {
+  opacity: 0.55;
+}
+
+/* Ornamental hairline divider */
+.divider {
+  margin: 1.05rem 0 0.95rem;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  color: rgba(214, 174, 96, 0.4);
+  font-size: 0.52rem;
+}
+
+.divider::before,
+.divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--line), transparent);
+}
+
+/* Minimal 3-step install */
+.install-block {
+  text-align: left;
+}
+
+.install-heading {
+  margin: 0 0 0.6rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  color: var(--text-dim);
+}
+
+.install-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.48rem;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.install-list li {
+  display: grid;
+  grid-template-columns: 1.65rem 1fr;
+  align-items: baseline;
+}
+
+.step-idx {
+  font-size: 0.72rem;
+  color: var(--gold);
+  opacity: 0.88;
+}
+
+.install-list code {
+  font-size: 0.81rem;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 4px;
+  padding: 0.05rem 0.34rem;
+}
+
+.install-list em {
+  font-style: normal;
+  color: var(--text-dim);
+  font-size: 0.8rem;
+}
+
+/* Footer */
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  font-size: 0.78rem;
+  color: var(--text-dim);
+}
+
+.foot a {
+  color: var(--text-muted);
+  transition: color 0.2s var(--ease);
+}
+
+.foot a:hover {
+  color: var(--gold-light);
+}
+
+@media (max-width: 520px) {
+  .page {
+    padding: 1rem 1.05rem 1.25rem;
+    gap: 1.5rem;
+  }
+
+  .card {
+    padding: 1.15rem 1.05rem;
+  }
+
+  .btn-download {
+    padding-inline: 0.95rem;
+    font-size: 0.9rem;
+  }
+}

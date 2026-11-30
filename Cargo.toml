@@ -3,7 +3,7 @@ name = "just-a-rifle"
 version = "0.12.0"
 edition = "2024"
 publish = false
-license = "LicenseRef-All-Rights-Reserved"
+license = "MIT"
 description = "Just a Rifle — one finely crafted Winchester 1873 lever-action rifle for Horizon"
 
 # The mod API is named by the pinned SDK that `cargo horizon-mod` fetches.

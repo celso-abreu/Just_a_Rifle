@@ -2,7 +2,6 @@
 .horizon/
 target/
 _site/
-_community_dist/
 
 # Local reference material fetched from horizon-rust/horizon (not part of the mod)
 .refs/
